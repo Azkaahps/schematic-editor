@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { Grid, foldEvents } from "../../src/executor/grid";
+import { Grid, foldEvents, type GridEvent } from "../../src/executor/grid";
 import { plan, getPlanRecord, clearPlans } from "../../src/executor/plan";
-import { apply, resetIdempotency } from "../../src/executor/apply";
+import { apply, resetIdempotency, hydrateIdempotency } from "../../src/executor/apply";
 import { decodeState, encodeState } from "../../src/executor/registry";
 import { LIMITS, PlanRequestSchema, type BlockDef, type BlockRegistry, type PlanRequest, type Vec3 } from "../../src/executor/types";
 
@@ -49,6 +49,7 @@ const REG: BlockRegistry = {
     return rt !== undefined && rt <= def.maxStateId ? rt : undefined;
   },
   suggest: () => [],
+  sourceHash: "stub-1",
 };
 
 const BOUNDS = { from: { x: 0, y: 0, z: 0 }, to: { x: 63, y: 63, z: 63 } };
@@ -310,8 +311,83 @@ describe("apply: jalan normal & idempotensi", () => {
     const p = plan(req({}), g, REG);
     if (!p.ok) return;
     const far = Date.now() + LIMITS.PLAN_TTL_MS + 1000;
-    const r = apply({ planId: p.planId, idempotencyKey: key }, g, REG, far);
+    const r = apply({ planId: p.planId, idempotencyKey: key }, g, REG, { now: far });
     expect(!r.ok && r.error.kind).toBe("plan-expired");
+  });
+
+  it("prepare→persist→commit: persist gagal → persist-failed, grid tak berubah", () => {
+    clearPlans();
+    resetIdempotency();
+    const g = newGrid();
+    const p = plan(req({ ops: [{ type: "place", at: { x: 0, y: 0, z: 0 }, block: SB }] }), g, REG);
+    if (!p.ok) return;
+    const revBefore = g.rev;
+    const r = apply({ planId: p.planId, idempotencyKey: key }, g, REG, {
+      persist: () => {
+        throw new Error("disk penuh");
+      },
+    });
+    expect(!r.ok && r.error.kind).toBe("persist-failed");
+    expect(g.rev).toBe(revBefore);
+    expect(g.get({ x: 0, y: 0, z: 0 })).toBeNull();
+  });
+
+  it("persist TIDAK dipanggil saat validasi gagal (urutan: verifikasi → persist)", () => {
+    clearPlans();
+    resetIdempotency();
+    const g = newGrid();
+    const p = plan(req({ ops: [{ type: "place", at: { x: 0, y: 0, z: 0 }, block: SB }] }), g, REG);
+    if (!p.ok) return;
+    g.set({ x: 0, y: 0, z: 0 }, 1); // touched berubah
+    let persisted = false;
+    const r = apply({ planId: p.planId, idempotencyKey: key }, g, REG, {
+      persist: () => {
+        persisted = true;
+      },
+    });
+    expect(!r.ok && r.error.kind).toBe("touched-region-changed");
+    expect(persisted).toBe(false); // persist di belakang verifikasi
+  });
+
+  it("event membawa idempotencyKey+planId; setelah restart tidak pernah dobel-apply", () => {
+    clearPlans();
+    resetIdempotency();
+    const g = newGrid();
+    const events: GridEvent[] = [];
+    const p = plan(req({ ops: [{ type: "box", from: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 0, z: 0 }, block: SB }] }), g, REG);
+    if (!p.ok) return;
+    const a1 = apply({ planId: p.planId, idempotencyKey: key }, g, REG, { persist: (ev) => events.push(ev) });
+    expect(a1.ok && events.length).toBe(1);
+    expect(events[0]!.idempotencyKey).toBe(key);
+    expect(events[0]!.planId).toBe(p.planId);
+    expect(events[0]!.rev).toBe(g.rev);
+    const revAfterApply = g.rev;
+
+    // SIMULASI RESTART: cache plan + idem hilang; hydrate dari oplog
+    clearPlans();
+    resetIdempotency();
+    hydrateIdempotency(events);
+
+    // (a) retry payload lama (planId lama): plan cache kosong → unknown-plan, bukan dobel-apply
+    const retry = apply({ planId: p.planId, idempotencyKey: key }, g, REG);
+    expect(!retry.ok && retry.error.kind).toBe("unknown-plan");
+
+    // (b) agent re-plan (state sudah bergeser → planId baru); key lama → reuse (aman, perubahan sudah ada)
+    const p2 = plan(req({ ops: [{ type: "box", from: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 0, z: 0 }, block: SB }] }), g, REG);
+    if (!p2.ok) throw new Error("plan ulang gagal");
+    expect(p2.planId).not.toBe(p.planId); // state bergeser → planId berbeda
+    const reuse = apply({ planId: p2.planId, idempotencyKey: key }, g, REG);
+    expect(!reuse.ok && reuse.error.kind).toBe("idempotency-key-reuse");
+    expect(g.rev).toBe(revAfterApply); // tidak dobel
+
+    // (c) re-plan + key BARU → efek nol (sel sudah terisi, only-air) — tidak menaikkan rev
+    const p3 = plan(req({ ops: [{ type: "box", from: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 0, z: 0 }, block: SB }] }), g, REG);
+    if (!p3.ok) throw new Error("plan ulang gagal");
+    const fresh = apply({ planId: p3.planId, idempotencyKey: "idemkey999999" }, g, REG);
+    expect(fresh.ok).toBe(true);
+    if (!fresh.ok) return;
+    expect(fresh.changed).toBe(0); // sel sudah terisi → skipped
+    expect(g.rev).toBe(revAfterApply);
   });
 
   it("read-before-write: grid berubah di touched region → touched-region-changed, ATOMIK (rev tidak naik)", () => {
@@ -378,18 +454,23 @@ describe("konsistensi fold: apply → grid ≡ fold(events)", () => {
 
     // fold dari placements + before-state (apa yang dilakukan apply)
     const placements = getPlanRecord(p.planId)!.placements;
-    const ev = {
+    const ev: GridEvent = {
       rev: a.newRev,
+      planId: p.planId,
+      idempotencyKey: key,
       ops: placements.map((pl) => ({
         x: pl.coord.x,
         y: pl.coord.y,
         z: pl.coord.z,
-        from: before.get(`${pl.coord.x},${pl.coord.y},${pl.coord.z}`) ?? null,
-        to: REG.get(pl.block.name)!.runtimeId === 0 ? null : REG.get(pl.block.name)!.runtimeId,
+        from: (() => {
+          const rt = before.get(`${pl.coord.x},${pl.coord.y},${pl.coord.z}`);
+          return rt === undefined || rt === null ? null : REG.decode(rt) ?? null;
+        })(),
+        to: REG.get(pl.block.name)!.runtimeId === 0 ? null : { name: pl.block.name, props: pl.block.props },
       })),
     };
 
-    const folded = foldEvents([ev], BOUNDS);
+    const folded = foldEvents([ev], REG, BOUNDS);
     let same = true;
     for (let z = 0; z <= 2; z++) for (let y = 0; y <= 2; y++) for (let x = 0; x <= 2; x++) {
       if ((folded.get({ x, y, z }) ?? 0) !== (g.get({ x, y, z }) ?? 0)) same = false;

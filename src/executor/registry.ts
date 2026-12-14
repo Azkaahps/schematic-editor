@@ -1,4 +1,5 @@
 import type { BlockDef, BlockRegistry } from "./types";
+import { xxhash64 } from "./grid";
 
 /**
  * registry — loader & index atas bundle registry.json (SPEC §2, §6).
@@ -14,6 +15,7 @@ export interface RegistryBundle {
     maxStateId: number;
     states: Record<string, string[]>;
     stateDecode: Array<{ name: string; numValues: number }>;
+    statesList?: Array<{ id: number; props: Record<string, string> }>;
     defaultProps: Record<string, string>;
     boundingBox: "empty" | "block";
   }>;
@@ -87,6 +89,7 @@ export function createRegistry(bundle: RegistryBundle): BlockRegistry {
       maxStateId: blk.maxStateId,
       states,
       stateDecode: blk.stateDecode ?? Object.keys(states).map((name) => ({ name, numValues: states[name]!.length || 1 })),
+      ...(blk.statesList ? { statesList: blk.statesList.map((s) => ({ id: s.id, props: { ...s.props } })) } : {}),
       defaultProps: { ...blk.defaultProps },
       boundingBox: blk.boundingBox,
     });
@@ -100,8 +103,29 @@ export function createRegistry(bundle: RegistryBundle): BlockRegistry {
 
   const names = [...map.keys()].sort();
   const PREFIX = "minecraft:";
+  // indeks state-list (Paper): id→props & props→id — dibangun sekali
+  const listIndex = new WeakMap<BlockDef, { idToProps: Map<number, Record<string, string>>; propsToId: Map<string, number> }>();
+  for (const def of map.values()) {
+    if (def.statesList) {
+      const idToProps = new Map<number, Record<string, string>>();
+      const propsToId = new Map<string, number>();
+      for (const s of def.statesList) {
+        idToProps.set(s.id, s.props);
+        propsToId.set(JSON.stringify(s.props), s.id);
+      }
+      listIndex.set(def, { idToProps, propsToId });
+    }
+  }
+  // stempel isi bundle: hash kanonik atas blok terurut (nama+min/max+runtimeId)
+  const canonical = JSON.stringify(
+    bundle.blocks
+      .map((b) => ({ n: b.name, min: b.minStateId, max: b.maxStateId, rt: b.runtimeId }))
+      .sort((a, b) => a.n.localeCompare(b.n)),
+  );
+  const sourceHash = xxhash64(new TextEncoder().encode(canonical));
   return {
     version: bundle.version,
+    sourceHash,
     get: (name: string) => map.get(name),
     idOf(runtimeId: number): string | undefined {
       let lo = 0;
@@ -120,11 +144,16 @@ export function createRegistry(bundle: RegistryBundle): BlockRegistry {
       if (!name) return undefined;
       const def = map.get(name);
       if (!def) return undefined;
-      return { name, props: decodeState(def, runtimeId) };
+      const idx = listIndex.get(def);
+      const props = idx ? idx.idToProps.get(runtimeId) : undefined;
+      return { name, props: props ? { ...props } : decodeState(def, runtimeId) };
     },
     encode(name: string, props: Record<string, string>): number | undefined {
       const def = map.get(name);
       if (!def) return undefined;
+      const idx = listIndex.get(def);
+      const found = idx ? idx.propsToId.get(JSON.stringify(props)) : undefined;
+      if (idx) return found;
       const rt = encodeState(def, props);
       return rt !== undefined && rt <= def.maxStateId ? rt : undefined;
     },
@@ -152,4 +181,14 @@ export async function loadRegistryFromBundle(path: string): Promise<BlockRegistr
     throw new Error("registry: bundle tidak valid (version/blocks wajib)");
   }
   return createRegistry(bundle);
+}
+
+/** Stempel persistensi: version#sourceHash — tulis di header grid_state/oplog. */
+export function fingerprint(reg: BlockRegistry): string {
+  return `${reg.version}#${reg.sourceHash}`;
+}
+
+/** Tolak muat bila stempel tidak cocok dengan registry yang dipakai sekarang. */
+export function assertFingerprint(reg: BlockRegistry, expected: string): boolean {
+  return fingerprint(reg) === expected;
 }

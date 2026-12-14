@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import fc from "fast-check";
 import { Grid, xxhash64, foldEvents, type GridEvent } from "../../src/executor/grid";
-import type { Box, Vec3 } from "../../src/executor/types";
+import type { BlockRegistry, Box, Vec3 } from "../../src/executor/types";
 
 const BOUNDS: Box = { from: { x: 0, y: 0, z: 0 }, to: { x: 31, y: 31, z: 31 } };
 const AIR_RT = 0;
@@ -123,22 +123,45 @@ describe("regionHash (chunk 32³, inkremental)", () => {
   });
 });
 
-describe("foldEvents (event sourcing replay)", () => {
+describe("foldEvents (event sourcing replay, blok = {name,props})", () => {
+  // stub registry minimal: nama → runtimeId
+  const stubReg = (names: Record<string, number>): BlockRegistry => ({
+    version: "stub",
+    sourceHash: "s",
+    get: (n) => {
+      const rt = names[n];
+      return rt === undefined ? undefined : { name: n, runtimeId: rt, minStateId: rt, maxStateId: rt, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block" };
+    },
+    idOf: () => undefined,
+    decode: () => undefined,
+    encode: () => undefined,
+    suggest: () => [],
+  });
+  const reg = stubReg({ "minecraft:block_x": 10, "minecraft:block_y": 20 });
+
   it("fold = hasil inkremental yang sama", () => {
     const g = new Grid(BOUNDS);
     const events: GridEvent[] = [];
     const apply = (e: GridEvent) => {
       for (const op of e.ops) {
         const c = { x: op.x, y: op.y, z: op.z };
-        if (op.to === null) g.set(c, AIR_RT);
-        else g.set(c, op.to);
+        const rt = op.to ? reg.get(op.to.name)!.runtimeId : 0;
+        g.set(c, rt);
       }
       events.push(e);
     };
-    apply({ rev: 1, ops: [{ x: 0, y: 0, z: 0, from: null, to: 10 }] });
-    apply({ rev: 2, ops: [{ x: 0, y: 0, z: 0, from: 10, to: null }, { x: 1, y: 1, z: 1, from: null, to: 20 }] });
+    apply({ rev: 1, planId: "p1", idempotencyKey: "k1", ops: [{ x: 0, y: 0, z: 0, from: null, to: { name: "minecraft:block_x", props: {} } }] });
+    apply({
+      rev: 2,
+      planId: "p2",
+      idempotencyKey: "k2",
+      ops: [
+        { x: 0, y: 0, z: 0, from: { name: "minecraft:block_x", props: {} }, to: null },
+        { x: 1, y: 1, z: 1, from: null, to: { name: "minecraft:block_y", props: {} } },
+      ],
+    });
 
-    const folded = foldEvents(events, BOUNDS);
+    const folded = foldEvents(events, reg, BOUNDS);
     expect(folded.get({ x: 0, y: 0, z: 0 })).toBeNull();
     expect(folded.get({ x: 1, y: 1, z: 1 })).toBe(20);
     expect(folded.rev).toBe(2);
@@ -149,9 +172,9 @@ describe("foldEvents (event sourcing replay)", () => {
     const g = new Grid(BOUNDS);
     g.set({ x: 2, y: 2, z: 2 }, 7);
     const events: GridEvent[] = [
-      { rev: 1, ops: [{ x: 2, y: 2, z: 2, from: 7, to: 7 }] },
+      { rev: 1, planId: null, idempotencyKey: null, ops: [{ x: 2, y: 2, z: 2, from: { name: "minecraft:block_x", props: {} }, to: { name: "minecraft:block_x", props: {} } }] },
     ];
-    const folded = foldEvents(events, BOUNDS, g.rev);
+    const folded = foldEvents(events, stubReg({ "minecraft:block_x": 7 }), BOUNDS, g.rev);
     expect(folded.get({ x: 2, y: 2, z: 2 })).toBe(7);
     expect(folded.rev).toBe(1);
   });

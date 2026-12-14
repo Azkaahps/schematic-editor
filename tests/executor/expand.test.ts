@@ -48,6 +48,7 @@ const STUB_REGISTRY: BlockRegistry = {
   suggest(name: string, limit = 5): string[] {
     return ["minecraft:stone_bricks"].slice(0, limit);
   },
+  sourceHash: "stub-1",
 };
 
 const ctx: ExpandCtx = { anchors: {}, palette: {}, registry: STUB_REGISTRY, maxExpanded: LIMITS.MAX_EXPANDED_BLOCKS_PER_PLAN };

@@ -1,4 +1,4 @@
-import type { Box, Vec3 } from "./types";
+import type { BlockRegistry, Box, ResolvedBlock, Vec3 } from "./types";
 
 /**
  * grid — MAP terpaket + region hash inkremental per chunk 32³ (SPEC §7, §5).
@@ -67,10 +67,16 @@ export function xxhash64(bytes: Uint8Array, seed = 0n): string {
   return h.toString(16).padStart(16, "0");
 }
 
-/** Event append-only untuk replay (event sourcing). */
+/**
+ * Event append-only untuk replay (event sourcing).
+ * Blok disimpan sebagai {name, props} BUKAN runtimeId — selamat dari perubahan
+ * registry; planId+idempotencyKey dibawa agar replay idempotensi selamat dari restart.
+ */
 export interface GridEvent {
   rev: number;
-  ops: Array<{ x: number; y: number; z: number; from: number | null; to: number | null }>;
+  planId: string | null;
+  idempotencyKey: string | null;
+  ops: Array<{ x: number; y: number; z: number; from: ResolvedBlock | null; to: ResolvedBlock | null }>;
 }
 
 const chunkStr = (cx: number, cy: number, cz: number): string => `${cx},${cy},${cz}`;
@@ -266,15 +272,15 @@ export class Grid {
   }
 }
 
-/** Replay event sourcing: fold daftar event → Grid (bounds boleh diberikan). */
-export function foldEvents(events: GridEvent[], bounds?: Box, startRev = 0): Grid {
+/** Replay event sourcing: fold daftar event → Grid (blok via registry; bounds boleh diberikan). */
+export function foldEvents(events: GridEvent[], registry: BlockRegistry, bounds?: Box, startRev = 0): Grid {
   const g = new Grid(bounds);
   let rev = startRev;
   for (const ev of events) {
     for (const op of ev.ops) {
       const c = { x: op.x, y: op.y, z: op.z };
-      if (op.to === null) g.set(c, AIR_RUNTIME_ID);
-      else g.set(c, op.to);
+      const toRt = op.to ? (registry.get(op.to.name)?.runtimeId ?? 0) : 0;
+      g.set(c, toRt);
     }
     rev = ev.rev;
   }

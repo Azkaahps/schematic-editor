@@ -186,6 +186,7 @@ export const ApplyErrorSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("touched-region-changed"), expectedHash: z.string(), actualHash: z.string(), currentRev: z.number().int() }),
   z.strictObject({ kind: z.literal("guard-mismatch"), guardIndex: z.number().int(), expected: z.string(), actual: z.string(), currentRev: z.number().int() }),
   z.strictObject({ kind: z.literal("idempotency-key-reuse") }),
+  z.strictObject({ kind: z.literal("persist-failed"), message: z.string() }),
 ]);
 export type ApplyError = z.infer<typeof ApplyErrorSchema>;
 
@@ -202,6 +203,8 @@ export interface BlockDef {
   states: Record<string, string[]>;
   /** urutan state + radix (mixed-radix: state TERAKHIR = digit LSB) — untuk decode/encode. */
   stateDecode: Array<{ name: string; numValues: number }>;
+  /** daftar state eksplisit {id, props} dari laporan Paper — decode TRUTH server (tanpa radix). */
+  statesList?: Array<{ id: number; props: Record<string, string> }>;
   defaultProps: Record<string, string>;
   /** boundingBox "block" = full cube (penyangga/blocking); "empty" = non-blok. */
   boundingBox: "empty" | "block";
@@ -209,6 +212,8 @@ export interface BlockDef {
 
 export interface BlockRegistry {
   readonly version: string;
+  /** hash isi bundle (xxhash64) — untuk stempel persistensi, tolak load bila beda. */
+  readonly sourceHash: string;
   get(name: string): BlockDef | undefined;
   /** Inverse map: runtimeId → nama blok (untuk match replace). */
   idOf(runtimeId: number): string | undefined;

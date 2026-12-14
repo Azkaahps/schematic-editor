@@ -1,55 +1,49 @@
-// Build-time: generate src/executor/registry.json dari minecraft-data (pc/26.1).
-// Cakupan dicek saat build: Java 1.26.4 TIDAK ada di minecraft-data (maks 26.1);
-// bundle memakai 26.1 — delta blok 26.1→26.4 dicatat di CATATAN, fallback dump Paper SMP.
+// Build-time: generate src/executor/registry.json dari SERVER Paper (ground truth,
+// sesuai review Manuel #2). Sumber:
+//   1. laporan data generator Paper: generated/reports/blocks.json (dari
+//      `java -DbundlerMainClass=net.minecraft.data.Main -jar paper.jar --reports`,
+//      butuh Java 25+; tiap state membawa {id, properties} eksplisit)
+//   2. minecraft-data pc/26.1 (HANYA untuk boundingBox — tidak ada di reports)
+// Jalankan: node scripts/gen-registry.mjs <path-to-reports-blocks.json> [mcdata-dir]
 import { readFileSync, writeFileSync } from "node:fs";
 
-const DIR = "node_modules/minecraft-data/minecraft-data/data/pc/26.1";
-const blocks = JSON.parse(readFileSync(`${DIR}/blocks.json`, "utf8"));
+const reportsPath = process.argv[2] ?? "reports/blocks.json";
+const mcdataDir = process.argv[3] ?? "node_modules/minecraft-data/minecraft-data/data/pc/26.1";
 
-// konvensi mixed-radix (diverifikasi vs prismarine-block):
-// offset = defaultState - minStateId; state TERAKHIR = digit paling tidak signifikan
-const decodeAt = (states, offset) => {
-  const props = {};
-  for (let i = states.length - 1; i >= 0; i--) {
-    const s = states[i];
-    const values = s.type === "bool" ? ["true", "false"] : s.values ?? [];
-    const idx = offset % s.num_values;
-    props[s.name] = values[idx] ?? String(idx);
-    offset = Math.floor(offset / s.num_values);
-  }
-  return props;
-};
+const reports = JSON.parse(readFileSync(reportsPath, "utf8"));
+const mcdataBlocks = JSON.parse(readFileSync(`${mcdataDir}/blocks.json`, "utf8"));
+const boundingBoxOf = new Map();
+for (const b of mcdataBlocks) boundingBoxOf.set("minecraft:" + b.name, b.boundingBox === "block" ? "block" : "empty");
 
-const bundle = {
-  version: "26.1",
-  blocks: blocks.map((b) => {
-    const statesOrdered = (b.states ?? []).map((s) => ({
-      name: s.name,
-      numValues: s.num_values,
-    }));
-    const states = {};
-    const defaults = decodeAt(b.states ?? [], b.defaultState - (b.minStateId ?? b.defaultState));
-    for (const s of b.states ?? []) {
-      // state bool: values tidak dibawa data (hanya num_values:2) → ["true","false"]
-      const values = s.type === "bool" ? ["true", "false"] : s.values ?? [];
-      states[s.name] = values;
-    }
-    return {
-      name: "minecraft:" + b.name,
-      runtimeId: b.defaultState,
-      minStateId: b.minStateId ?? b.defaultState,
-      maxStateId: b.maxStateId ?? b.defaultState,
-      states,
-      stateDecode: statesOrdered,
-      defaultProps: defaults,
-      boundingBox: b.boundingBox === "block" ? "block" : "empty",
-    };
-  }),
-};
+const blocks = [];
+for (const [name, entry] of Object.entries(reports)) {
+  const statesList = entry.states
+    .map((s) => ({ id: s.id, props: s.properties ?? {} }))
+    .sort((a, b) => a.id - b.id);
+  const minStateId = Math.min(...statesList.map((s) => s.id));
+  const maxStateId = Math.max(...statesList.map((s) => s.id));
+  const defId = entry.states.find((x) => x.default === true)?.id;
+  const def = statesList.find((s) => s.id === defId) ?? statesList[0];
+  const properties = entry.properties ?? {}; // urutan kunci = urutan radix (terakhir = LSB)
+  const states = {};
+  for (const [k, v] of Object.entries(properties)) states[k] = [...v];
+  blocks.push({
+    name,
+    runtimeId: def.id,
+    minStateId,
+    maxStateId,
+    states,
+    stateDecode: Object.keys(properties).map((k) => ({ name: k, numValues: properties[k].length })),
+    statesList,
+    defaultProps: def.props,
+    boundingBox: boundingBoxOf.get(name) ?? "block",
+  });
+}
 
+const bundle = { version: "26.2-paper", blocks };
 const out = "src/executor/registry.json";
 writeFileSync(out, JSON.stringify(bundle));
 const bytes = readFileSync(out).length;
 console.log(
-  `blocks: ${bundle.blocks.length} | runtimeId max: ${Math.max(...bundle.blocks.map((b) => b.runtimeId))} | ukuran: ${(bytes / 1024).toFixed(0)} KiB`,
+  `blocks: ${blocks.length} | runtimeId max: ${Math.max(...blocks.map((b) => b.maxStateId))} | ukuran: ${(bytes / 1024).toFixed(0)} KiB | sumber: ${reportsPath}`,
 );

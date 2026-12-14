@@ -38,8 +38,9 @@ Satu test per keputusan wajib ada (daftar di §12).
 | `walls` | **extent Y = `from.y..to.y`** (sama seperti box). Footprint = rect (x,z). 1 lapis = `from.y == to.y`. `from.x==to.x && from.z==to.z` → `degenerate-shape` (tidak ada perimeter). Hanya 4 sisi vertikal; lantai/atap tidak disentuh. |
 | `line` | Bresenham 3D inklusif. `from==to` = 1 sel. |
 | `cylinder` | `base` = pusat alas (y = dasar). Radius 1..64, height 1..256 (dipaksa Zod). `hollow` = kulit silinder (tebal 1), interior air. |
-| `replace` | Hanya sel dalam `from..to` box yang **cocok `match`** yang diganti. `match` = subset BlockSpec: `id` wajib; `props` yang disebut harus cocok semua; props yang tidak disebut = any. Tanpa match → 0 sel, plan `ok`, `wouldChange=0` (verifier yang menilai). |
-| `remove` | Sel jadi air. **Sel yang sudah air → no-op, masuk `skipped`** (bukan error). Satu blok: `from==to`. |
+| `replace` | match by id + props (decode via statesList/radix); props tak disebut = any. |
+| `remove` | sel terisi → air; sel sudah air → skip. Menarget state PRA-plan (snapshot). |
+| `place`/`box`/`walls`/`line`/`cylinder` + `replace`/`remove` | **Overlap antar-op dalam satu plan: op BERINDEKS LEBIH BESAR menang** (dedupe di plan); `overlappedCells` di PlanStats = sinyal agent (overlap tak sengaja = tanda salah hitung). |
 
 `degenerate-shape` juga untuk: cylinder height/radius 0 (dicek Zod), walls footprint 1×1.
 
@@ -79,8 +80,17 @@ Karena expand deterministik, planId berbasis **hasil expand**, bukan request men
 
 ## 6. Registry & block state
 
-- `BlockDef = {name, states: Record<prop, string[]>, defaultProps}` (dari minecraft-data
-  1.26.4 / fallback dump server).
+- **Sumber utama: laporan data generator server Paper** (`java
+  -DbundlerMainClass=net.minecraft.data.Main -jar paper.jar --reports`, butuh Java 25+;
+  `generated/reports/blocks.json`). Tiap state membawa `{id, properties}` eksplisit →
+  `statesList` di bundle; decode TANPA radix math. Server 26.2 > minecraft-data
+  (Java maks 26.1). `boundingBox` diambil dari minecraft-data (tidak ada di reports).
+- `BlockDef = {name, runtimeId, minStateId, maxStateId, states, stateDecode,
+  statesList?, defaultProps, boundingBox}`.
+- **Stempel persistensi**: `fingerprint = version#sourceHash` (hash isi bundle) —
+  wajib ditulis di header `grid_state.json`/`oplog.jsonl`; load ditolak bila tidak cocok
+  (runtimeId bergeser antar versi registry; oplog menyimpan `{name, props}`, bukan
+  runtimeId mentah).
 - Props dinormalisasi: semua nilai jadi string sebelum dibandingkan; props yang tidak
   disebut di `BlockSpec` diisi `defaultProps`; `ResolvedBlock` = name + props kanonik
   (kunci terurut).
@@ -113,18 +123,21 @@ Verifier v1 dibatasi ke dalam build bounds; jika volume build > `MAX_VERIFY_VOLU
 - **`expect`**: **total absolut di akhir fase** (kumulatif seluruh build), keyed by
   nama blok, range `[min,max]` inklusif. Verifier map nama → runtimeId via registry.
 
-## 8. Apply: atomik & idempotensi
+## 8. Apply: atomik, idempotensi, & durability
 
-- `apply()`: 1) cek plan ada & belum expired → 2) re-check touchedHash → 3) re-check
-  guards → 4) semua lolos → buat checkpoint (sparse: list `[key, oldRuntimeId]` dari sel
-  yang akan berubah) → 5) mutasi Map dalam satu loop → 6) `rev++`, tulis event oplog +
-  idempotency record → 7) SSE `apply`.
+- `apply()`: 1) cek plan ada & belum expired → 2) re-check touchedHash (hash sparse
+  atas HANYA chunk yang memuat placement, bukan bbox) → 3) re-check guards → 4) semua
+  lolos → **PREPARE event** (`{name, props}` + planId + idempotencyKey, bukan runtimeId
+  mentah — selamat dari perubahan registry) → 5) **PERSIST sinkron** (fsync; gagal →
+  `persist-failed`, tidak ada mutasi) → 6) **COMMIT** ke grid. Tidak ada await antara
+  re-check hash dan mutasi.
 - Gagal di 1–4 → tidak ada mutasi sama sekali (grid identik byte-per-byte).
 - `idempotencyKey` (8..64 char): key sama + planId sama → `{replayed:true, hasil lama}`.
-  Key sama + planId beda → `idempotency-key-reuse`. Record idempotency: file
-  `idempotency.jsonl` append-only per build; cek key terbaru (bounded LRU + file).
-- Event oplog per apply: `{rev, planId, idempotencyKey, ops:[{key, from, to}]}` —
-  grid = fold oplog; undo = checkpoint terakhir (sparse) atau fold ulang sampai rev target.
+  Key sama + planId beda → `idempotency-key-reuse`. `hydrateIdempotency(oplog)` rebuild
+  tabel idempotensi setelah restart — setelah crash tidak pernah dobel-apply.
+- Event oplog per apply: `{rev, planId, idempotencyKey, ops:[{x,y,z, from, to}]}` —
+  grid = fold oplog (blok di-resolve via registry saat fold); undo = checkpoint atau
+  fold ulang sampai rev target.
 
 ## 9. plan.json ↔ PlanRequest (orkestrasi)
 
