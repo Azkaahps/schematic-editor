@@ -1,0 +1,61 @@
+import type { ApplyRequest, ApplyResult, BlockRegistry, GridLike } from "./types";
+import { LIMITS } from "./types";
+import { getPlanRecord, EMPTY_REGION_HASH, boundsOf } from "./plan";
+
+/**
+ * apply — satu-satunya titik mutasi (SPEC §5.5, §8).
+ * Urutan verifikasi sebelum mutasi: plan ada → TTL → idempotency → guards →
+ * touchedHash. Semua kegagalan di depan = TIDAK ada mutasi (atomik).
+ */
+
+const idem = new Map<string, { planId: string; newRev: number; changed: number; checkpointId: string }>();
+
+export function resetIdempotency(): void {
+  idem.clear();
+}
+
+export function apply(req: ApplyRequest, grid: GridLike, registry: BlockRegistry, now = Date.now()): ApplyResult {
+  const rec = getPlanRecord(req.planId);
+  if (!rec) return { ok: false, error: { kind: "unknown-plan" } };
+  if (now - rec.at > LIMITS.PLAN_TTL_MS) return { ok: false, error: { kind: "plan-expired" } };
+
+  const idemHit = idem.get(req.idempotencyKey);
+  if (idemHit) {
+    if (idemHit.planId !== req.planId) return { ok: false, error: { kind: "idempotency-key-reuse" } };
+    return { ok: true, newRev: idemHit.newRev, replayed: true, changed: idemHit.changed, checkpointId: idemHit.checkpointId };
+  }
+
+  // guards di-re-check SAAT apply (bukan cuma dry-run)
+  for (let gi = 0; gi < rec.req.guards.length; gi++) {
+    const g = rec.req.guards[gi]!;
+    const actual = grid.regionHash(g.region);
+    if (actual !== g.expectedHash) {
+      return { ok: false, error: { kind: "guard-mismatch", guardIndex: gi, expected: g.expectedHash, actual, currentRev: grid.rev } };
+    }
+  }
+
+  // touchedHash di-re-check
+  const box = boundsOf(rec.placements);
+  const actualHash = box ? grid.regionHash(box) : EMPTY_REGION_HASH;
+  if (actualHash !== rec.touchedHash) {
+    return {
+      ok: false,
+      error: { kind: "touched-region-changed", expectedHash: rec.touchedHash, actualHash, currentRev: grid.rev },
+    };
+  }
+
+  // aplikasi: onExisting dihormati; sel tak berubah dilewati; air = runtimeId 0
+  let changed = 0;
+  for (const p of rec.placements) {
+    const newRt = registry.get(p.block.name)?.runtimeId ?? 0;
+    const oldRt = grid.get(p.coord) ?? 0;
+    if (p.onExisting === "only-air" && oldRt !== 0) continue;
+    if (oldRt === newRt) continue;
+    grid.set(p.coord, newRt);
+    changed++;
+  }
+
+  const checkpointId = `rev-${grid.rev}`;
+  idem.set(req.idempotencyKey, { planId: req.planId, newRev: grid.rev, changed, checkpointId });
+  return { ok: true, newRev: grid.rev, replayed: false, changed, checkpointId };
+}

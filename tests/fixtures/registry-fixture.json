@@ -1,15 +1,17 @@
 {
   "version": "fixture-26.1",
   "blocks": [
-    { "name": "minecraft:air", "runtimeId": 0, "states": {}, "defaultProps": {}, "boundingBox": "empty" },
-    { "name": "minecraft:stone", "runtimeId": 1, "states": {}, "defaultProps": {}, "boundingBox": "block" },
+    { "name": "minecraft:air", "runtimeId": 0, "minStateId": 0, "maxStateId": 0, "states": {}, "defaultProps": {}, "boundingBox": "empty" },
+    { "name": "minecraft:stone", "runtimeId": 1, "minStateId": 1, "maxStateId": 1, "states": {}, "defaultProps": {}, "boundingBox": "block" },
     {
       "name": "minecraft:oak_stairs",
       "runtimeId": 3918,
+      "minStateId": 3907,
+      "maxStateId": 3986,
       "states": { "facing": ["east", "north", "south", "west"], "half": ["top", "bottom"], "waterlogged": ["true", "false"] },
       "defaultProps": { "facing": "north", "half": "top", "waterlogged": "false" },
       "boundingBox": "block"
     },
-    { "name": "minecraft:stone_bricks", "runtimeId": 2401, "states": {}, "defaultProps": {}, "boundingBox": "block" }
+    { "name": "minecraft:stone_bricks", "runtimeId": 2401, "minStateId": 2401, "maxStateId": 2401, "states": {}, "defaultProps": {}, "boundingBox": "block" }
   ]
 }

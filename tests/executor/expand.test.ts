@@ -8,17 +8,24 @@ const STUB_REGISTRY: BlockRegistry = {
   version: "stub-1.0",
   get(name: string): BlockDef | undefined {
     const map: Record<string, BlockDef> = {
-      "minecraft:air": { name: "minecraft:air", states: {}, defaultProps: {}, boundingBox: "empty" },
-      "minecraft:stone_bricks": { name: "minecraft:stone_bricks", states: {}, defaultProps: {}, boundingBox: "block" },
-      "minecraft:stone": { name: "minecraft:stone", states: {}, defaultProps: {}, boundingBox: "block" },
+      "minecraft:air": { name: "minecraft:air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, defaultProps: {}, boundingBox: "empty" },
+      "minecraft:stone_bricks": { name: "minecraft:stone_bricks", runtimeId: 2401, minStateId: 2401, maxStateId: 2401, states: {}, defaultProps: {}, boundingBox: "block" },
+      "minecraft:stone": { name: "minecraft:stone", runtimeId: 1, minStateId: 1, maxStateId: 1, states: {}, defaultProps: {}, boundingBox: "block" },
       "minecraft:oak_stairs": {
         name: "minecraft:oak_stairs",
+        runtimeId: 3918,
+        minStateId: 3907,
+        maxStateId: 3986,
         states: { facing: ["north", "south", "east", "west"], half: ["top", "bottom"], waterlogged: ["true", "false"] },
         defaultProps: { facing: "north", half: "bottom", waterlogged: "false" },
         boundingBox: "block",
       },
     };
     return map[name];
+  },
+  idOf(runtimeId: number): string | undefined {
+    const m: Record<number, string> = { 0: "minecraft:air", 1: "minecraft:stone", 2401: "minecraft:stone_bricks" };
+    return m[runtimeId];
   },
   suggest(name: string, limit = 5): string[] {
     return ["minecraft:stone_bricks"].slice(0, limit);

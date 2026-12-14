@@ -6,12 +6,14 @@ const FIXTURE = new URL("../fixtures/registry-fixture.json", import.meta.url).pa
 const bundle: RegistryBundle = {
   version: "fixture-26.1",
   blocks: [
-    { name: "minecraft:air", runtimeId: 0, states: {}, defaultProps: {}, boundingBox: "empty" },
-    { name: "minecraft:stone", runtimeId: 1, states: {}, defaultProps: {}, boundingBox: "block" },
-    { name: "minecraft:stone_bricks", runtimeId: 2401, states: {}, defaultProps: {}, boundingBox: "block" },
+    { name: "minecraft:air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, defaultProps: {}, boundingBox: "empty" },
+    { name: "minecraft:stone", runtimeId: 1, minStateId: 1, maxStateId: 1, states: {}, defaultProps: {}, boundingBox: "block" },
+    { name: "minecraft:stone_bricks", runtimeId: 2401, minStateId: 2401, maxStateId: 2401, states: {}, defaultProps: {}, boundingBox: "block" },
     {
       name: "minecraft:oak_stairs",
       runtimeId: 3918,
+      minStateId: 3907,
+      maxStateId: 3986,
       states: { facing: ["east", "north", "south", "west"], half: ["top", "bottom"], waterlogged: ["true", "false"] },
       defaultProps: { facing: "north", half: "top", waterlogged: "false" },
       boundingBox: "block",
@@ -51,8 +53,17 @@ describe("createRegistry (murni)", () => {
 
   it("tolak nama tanpa prefiks minecraft:", () => {
     expect(() =>
-      createRegistry({ version: "x", blocks: [{ name: "air", runtimeId: 0, states: {}, defaultProps: {}, boundingBox: "empty" }] }),
+      createRegistry({ version: "x", blocks: [{ name: "air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, defaultProps: {}, boundingBox: "empty" }] }),
     ).toThrow();
+  });
+
+  it("idOf: inverse runtimeId → nama (rentang state-id)", () => {
+    const reg = createRegistry(bundle);
+    expect(reg.idOf(1)).toBe("minecraft:stone");
+    expect(reg.idOf(3918)).toBe("minecraft:oak_stairs");
+    expect(reg.idOf(3907)).toBe("minecraft:oak_stairs"); // batas bawah rentang
+    expect(reg.idOf(3986)).toBe("minecraft:oak_stairs"); // batas atas rentang
+    expect(reg.idOf(99999)).toBeUndefined();
   });
 
   it("tolak nama duplikat", () => {

@@ -10,6 +10,8 @@ export interface RegistryBundle {
   blocks: Array<{
     name: string;
     runtimeId: number;
+    minStateId: number;
+    maxStateId: number;
     states: Record<string, string[]>;
     defaultProps: Record<string, string>;
     boundingBox: "empty" | "block";
@@ -46,14 +48,40 @@ export function createRegistry(bundle: RegistryBundle): BlockRegistry {
     }
     const states: Record<string, string[]> = {};
     for (const [k, v] of Object.entries(blk.states)) states[k] = [...v].sort();
-    map.set(blk.name, { name: blk.name, states, defaultProps: { ...blk.defaultProps }, boundingBox: blk.boundingBox });
+    map.set(blk.name, {
+      name: blk.name,
+      runtimeId: blk.runtimeId,
+      minStateId: blk.minStateId,
+      maxStateId: blk.maxStateId,
+      states,
+      defaultProps: { ...blk.defaultProps },
+      boundingBox: blk.boundingBox,
+    });
   }
+
+  // interval state-id per blok, terurut ascending — untuk idOf (binary search)
+  const ranges: Array<[number, number, string]> = bundle.blocks
+    .filter((b) => b.maxStateId >= b.minStateId)
+    .map((b): [number, number, string] => [b.minStateId, b.maxStateId, b.name])
+    .sort((a, b) => a[0] - b[0]);
 
   const names = [...map.keys()].sort();
   const PREFIX = "minecraft:";
   return {
     version: bundle.version,
     get: (name: string) => map.get(name),
+    idOf(runtimeId: number): string | undefined {
+      let lo = 0;
+      let hi = ranges.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const [min, max, name] = ranges[mid]!;
+        if (runtimeId < min) hi = mid - 1;
+        else if (runtimeId > max) lo = mid + 1;
+        else return name;
+      }
+      return undefined;
+    },
     suggest(name: string, limit = 5): string[] {
       const q = name.toLowerCase();
       return names

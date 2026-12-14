@@ -194,6 +194,11 @@ export type ApplyError = z.infer<typeof ApplyErrorSchema>;
 // ─────────────────────────────────────────────────────────────
 export interface BlockDef {
   name: string;
+  /** protocol runtime id (defaultState) — yang disimpan di grid. */
+  runtimeId: number;
+  /** rentang state id blok ini (untuk inverse runtimeId → nama). */
+  minStateId: number;
+  maxStateId: number;
   states: Record<string, string[]>;
   defaultProps: Record<string, string>;
   /** boundingBox "block" = full cube (penyangga/blocking); "empty" = non-blok. */
@@ -203,7 +208,17 @@ export interface BlockDef {
 export interface BlockRegistry {
   readonly version: string;
   get(name: string): BlockDef | undefined;
+  /** Inverse map: runtimeId → nama blok (untuk match replace). */
+  idOf(runtimeId: number): string | undefined;
   suggest(name: string, limit?: number): string[];
+}
+
+/** Proyeksi Grid yang dibutuhkan plan/apply (hindari cycle import). */
+export interface GridLike {
+  rev: number;
+  get(coord: Vec3): number | null;
+  set(coord: Vec3, runtimeId: number): void;
+  regionHash(box: Box): string;
 }
 
 /** Semua state terisi default, key terurut (kanonik). */
@@ -253,3 +268,9 @@ export interface ApplyOk {
   checkpointId: string;
 }
 export type ApplyResult = ApplyOk | { ok: false; error: ApplyError };
+
+/** Implementasi referensi kontrak engine (See SPEC §5.8). */
+export interface PlanEngine {
+  plan(req: PlanRequest, grid: GridLike, registry: BlockRegistry): PlanResult;
+  apply(req: ApplyRequest, grid: GridLike, registry: BlockRegistry, now?: number): ApplyResult;
+}

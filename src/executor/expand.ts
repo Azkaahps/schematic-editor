@@ -49,7 +49,7 @@ export function applyAnchor(p: Vec3, a: Anchor): Vec3 {
 }
 
 // ── resolusi blok: alias → spec → def registry + validasi state + default props ──
-function resolveBlock(
+export function resolveBlock(
   ref: BlockRef,
   palette: Record<string, BlockSpec>,
   registry: BlockRegistry,

@@ -1,0 +1,321 @@
+import { describe, it, expect } from "vitest";
+import { z } from "zod";
+import { Grid, foldEvents } from "../../src/executor/grid";
+import { plan, getPlanRecord, clearPlans } from "../../src/executor/plan";
+import { apply, resetIdempotency } from "../../src/executor/apply";
+import { LIMITS, PlanRequestSchema, type BlockDef, type BlockRegistry, type PlanRequest, type Vec3 } from "../../src/executor/types";
+
+const REG: BlockRegistry = {
+  version: "stub",
+  get(name: string): BlockDef | undefined {
+    const map: Record<string, BlockDef> = {
+      "minecraft:air": { name: "minecraft:air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, defaultProps: {}, boundingBox: "empty" },
+      "minecraft:stone": { name: "minecraft:stone", runtimeId: 1, minStateId: 1, maxStateId: 1, states: {}, defaultProps: {}, boundingBox: "block" },
+      "minecraft:stone_bricks": { name: "minecraft:stone_bricks", runtimeId: 2401, minStateId: 2401, maxStateId: 2401, states: {}, defaultProps: {}, boundingBox: "block" },
+    };
+    return map[name];
+  },
+  idOf(runtimeId: number): string | undefined {
+    const m: Record<number, string> = { 0: "minecraft:air", 1: "minecraft:stone", 2401: "minecraft:stone_bricks" };
+    return m[runtimeId];
+  },
+  suggest: () => [],
+};
+
+const BOUNDS = { from: { x: 0, y: 0, z: 0 }, to: { x: 63, y: 63, z: 63 } };
+const newGrid = (): Grid => new Grid(BOUNDS);
+const SB = { id: "minecraft:stone_bricks" };
+const ST = { id: "minecraft:stone" };
+const key = "idemkey012345";
+
+const req = (partial: Partial<z.input<typeof PlanRequestSchema>>): PlanRequest =>
+  ({
+    buildId: "castle",
+    baseRev: 0,
+    anchors: {},
+    palette: {},
+    guards: [],
+    ops: [{ type: "place", at: { x: 0, y: 0, z: 0 }, block: SB }],
+    ...partial,
+  }) as unknown as PlanRequest;
+
+describe("plan: kontrak dasar", () => {
+  it("place sederhana → ok, planId hex64, stats benar, grid TIDAK berubah", () => {
+    clearPlans();
+    const g = newGrid();
+    const r = plan(req({ baseRev: 0 }), g, REG);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.planId).toMatch(/^[0-9a-f]{64}$/);
+    expect(r.stats.expandedCells).toBe(1);
+    expect(r.stats.wouldChange).toBe(1);
+    expect(r.stats.byBlock["minecraft:stone_bricks"]).toBe(1);
+    expect(g.rev).toBe(0); // plan PURE
+    expect(getPlanRecord(r.planId)).toBeDefined();
+  });
+
+  it("planId deterministik + statis terhadap perubahan palet/anchor", () => {
+    clearPlans();
+    const g = newGrid();
+    const a = plan(req({ ops: [{ type: "place", at: { x: 1, y: 2, z: 3 }, block: SB }] }), g, REG);
+    const b = plan(req({ ops: [{ type: "place", at: { x: 1, y: 2, z: 3 }, block: SB }] }), g, REG);
+    if (!a.ok || !b.ok) throw new Error("plan gagal");
+    expect(a.planId).toBe(b.planId);
+    clearPlans();
+    const c = plan(req({ ops: [{ type: "place", at: { x: 3, y: 2, z: 1 }, block: SB }] }), g, REG);
+    if (!c.ok) throw new Error("plan gagal");
+    expect(a.planId).not.toBe(c.planId);
+  });
+
+  it("place di sel sudah terisi → skipped (wouldChange 0), expandedCells tetap 1", () => {
+    clearPlans();
+    const g = newGrid();
+    g.set({ x: 0, y: 0, z: 0 }, 2401);
+    const r = plan(req({}), g, REG);
+    expect(r.ok && r.stats.wouldChange).toBe(0);
+    expect(r.ok && r.stats.skipped).toBe(1);
+  });
+
+  it("error alias/blok di-propagasi dengan opIndex", () => {
+    clearPlans();
+    const g = newGrid();
+    const r1 = plan(req({ ops: [{ type: "place", at: { x: 0, y: 0, z: 0 }, block: "$NOPE" }] }), g, REG);
+    expect(!r1.ok && r1.errors[0]!.kind).toBe("unknown-alias");
+    const r2 = plan(req({ ops: [{ type: "place", at: { x: 0, y: 0, z: 0 }, block: { id: "minecraft:nope" } }] }), g, REG);
+    expect(!r2.ok && r2.errors[0]!.kind).toBe("unknown-block");
+  });
+});
+
+describe("plan: replace/remove (grid-aware)", () => {
+  it("replace hanya mengubah sel yang cocok match (id)", () => {
+    clearPlans();
+    const g = newGrid();
+    g.set({ x: 1, y: 0, z: 0 }, 1); // stone
+    g.set({ x: 2, y: 0, z: 0 }, 2401); // stone_bricks
+    const r = plan(req({ ops: [{ type: "replace", from: { x: 0, y: 0, z: 0 }, to: { x: 3, y: 0, z: 0 }, match: ST, block: SB }] }), g, REG);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.stats.expandedCells).toBe(1); // hanya 1 sel cocok
+    expect(r.stats.byBlock["minecraft:stone_bricks"]).toBe(1);
+  });
+
+  it("replace tanpa match → ok, 0 change", () => {
+    clearPlans();
+    const g = newGrid();
+    const r = plan(req({ ops: [{ type: "replace", from: { x: 0, y: 0, z: 0 }, to: { x: 3, y: 0, z: 0 }, match: ST, block: SB }] }), g, REG);
+    expect(r.ok && r.stats.expandedCells).toBe(0);
+    expect(r.ok && r.stats.wouldChange).toBe(0);
+  });
+
+  it("remove menghapus sel terisi, skip sel kosong", () => {
+    clearPlans();
+    const g = newGrid();
+    g.set({ x: 1, y: 0, z: 0 }, 1);
+    g.set({ x: 2, y: 0, z: 0 }, 2401);
+    const r = plan(req({ ops: [{ type: "remove", from: { x: 0, y: 0, z: 0 }, to: { x: 3, y: 0, z: 0 } }] }), g, REG);
+    expect(r.ok && r.stats.expandedCells).toBe(2);
+    expect(r.ok && r.stats.wouldChange).toBe(2);
+  });
+
+  it("replace/remove menghormati anchor transform", () => {
+    clearPlans();
+    const g = newGrid();
+    g.set({ x: 10, y: 0, z: 1 }, 2401); // hasil transform anchor (0,0,0)+90° dari lokal (1,0,0)
+    const anchors = { a: { origin: { x: 10, y: 0, z: 0 }, rotationY: 90, mirrorX: false } } as PlanRequest["anchors"];
+    const r = plan(
+      req({ anchors, ops: [{ type: "replace", anchor: "a", from: { x: 0, y: 0, z: 0 }, to: { x: 2, y: 0, z: 2 }, match: { id: "minecraft:stone_bricks" }, block: SB }] }),
+      g,
+      REG,
+    );
+    expect(r.ok && r.stats.expandedCells).toBe(1); // (10,0,1) dari lokal (1,0,0)
+  });
+});
+
+describe("plan: batas & guards", () => {
+  it("di luar allowedRegion → outside-allowed-region", () => {
+    clearPlans();
+    const g = newGrid();
+    const r = plan(req({ allowedRegion: { from: { x: 0, y: 0, z: 0 }, to: { x: 2, y: 2, z: 2 } }, ops: [{ type: "place", at: { x: 10, y: 0, z: 0 }, block: SB }] }), g, REG);
+    expect(!r.ok && r.errors[0]!.kind).toBe("outside-allowed-region");
+  });
+
+  it("koordinat > MAX_COORD_ABS → out-of-bounds", () => {
+    clearPlans();
+    const g = newGrid();
+    const r = plan(req({ ops: [{ type: "place", at: { x: LIMITS.MAX_COORD_ABS + 1, y: 0, z: 0 }, block: SB }] }), g, REG);
+    expect(!r.ok && r.errors[0]!.kind).toBe("out-of-bounds");
+  });
+
+  it("guard mismatch (dry-run) → guard-mismatch dengan guardIndex", () => {
+    clearPlans();
+    const g = newGrid();
+    const region = { from: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 1, z: 1 } };
+    const p = plan(req({ ops: [{ type: "place", at: { x: 5, y: 5, z: 5 }, block: SB }] }), g, REG);
+    const guards = [{ region, expectedHash: "0".repeat(16) }]; // hash salah
+    const r = plan(req({ guards, ops: [{ type: "place", at: { x: 5, y: 5, z: 5 }, block: SB }] }), g, REG);
+    expect(!r.ok && r.errors[0]!.kind).toBe("guard-mismatch");
+    void p;
+  });
+
+  it("expanded > limit → limit-exceeded", () => {
+    clearPlans();
+    const g = newGrid();
+    const r = plan(req({ ops: [{ type: "box", from: { x: 0, y: 0, z: 0 }, to: { x: 99, y: 99, z: 99 }, block: SB }] }), g, REG);
+    expect(!r.ok && r.errors[0]!.kind).toBe("limit-exceeded");
+  });
+});
+
+describe("apply: jalan normal & idempotensi", () => {
+  it("plan → apply → grid berubah, newRev, changed; apply ulang key sama → replayed", () => {
+    clearPlans();
+    resetIdempotency();
+    const g = newGrid();
+    const p = plan(req({ ops: [{ type: "box", from: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 1, z: 1 }, block: SB }] }), g, REG);
+    if (!p.ok) throw new Error("plan gagal");
+    const a1 = apply({ planId: p.planId, idempotencyKey: key }, g, REG);
+    expect(a1.ok).toBe(true);
+    if (!a1.ok) return;
+    expect(a1.changed).toBe(8);
+    expect(a1.newRev).toBe(8);
+    expect(g.get({ x: 0, y: 0, z: 0 })).toBe(2401);
+    const a2 = apply({ planId: p.planId, idempotencyKey: key }, g, REG);
+    expect(a2.ok && a2.replayed).toBe(true);
+    expect(g.get({ x: 0, y: 0, z: 0 })).toBe(2401);
+    expect(g.rev).toBe(8); // tidak apply ulang
+  });
+
+  it("key sama + plan beda → idempotency-key-reuse", () => {
+    clearPlans();
+    resetIdempotency();
+    const g = newGrid();
+    const p1 = plan(req({ ops: [{ type: "place", at: { x: 0, y: 0, z: 0 }, block: SB }] }), g, REG);
+    if (!p1.ok) return;
+    apply({ planId: p1.planId, idempotencyKey: key }, g, REG);
+    const p2 = plan(req({ ops: [{ type: "place", at: { x: 1, y: 0, z: 0 }, block: SB }] }), g, REG);
+    if (!p2.ok) return;
+    const r = apply({ planId: p2.planId, idempotencyKey: key }, g, REG);
+    expect(!r.ok && !("error" in r && !r.ok) ? r : r).toBeDefined();
+    if (r.ok) throw new Error("harusnya gagal");
+    expect(r.error.kind).toBe("idempotency-key-reuse");
+  });
+
+  it("plan tak dikenal → unknown-plan; plan expired → plan-expired", () => {
+    clearPlans();
+    resetIdempotency();
+    const g = newGrid();
+    expect(apply({ planId: "f".repeat(64), idempotencyKey: key }, g, REG).ok).toBe(false);
+    const p = plan(req({}), g, REG);
+    if (!p.ok) return;
+    const far = Date.now() + LIMITS.PLAN_TTL_MS + 1000;
+    const r = apply({ planId: p.planId, idempotencyKey: key }, g, REG, far);
+    expect(!r.ok && r.error.kind).toBe("plan-expired");
+  });
+
+  it("read-before-write: grid berubah di touched region → touched-region-changed, ATOMIK (rev tidak naik)", () => {
+    clearPlans();
+    resetIdempotency();
+    const g = newGrid();
+    const p = plan(req({ ops: [{ type: "place", at: { x: 0, y: 0, z: 0 }, block: SB }] }), g, REG);
+    if (!p.ok) return;
+    g.set({ x: 0, y: 0, z: 0 }, 1); // region disentuh berubah
+    const revBefore = g.rev;
+    const r = apply({ planId: p.planId, idempotencyKey: key }, g, REG);
+    expect(!r.ok && r.error.kind).toBe("touched-region-changed");
+    expect(g.rev).toBe(revBefore); // atomik: tidak ada mutasi
+    expect(g.get({ x: 0, y: 0, z: 0 })).toBe(1); // tetap stone
+  });
+
+  it("perubahan DI LUAR touched region tidak membatalkan plan", () => {
+    clearPlans();
+    resetIdempotency();
+    const g = newGrid();
+    const p = plan(req({ ops: [{ type: "place", at: { x: 1, y: 1, z: 1 }, block: SB }] }), g, REG);
+    if (!p.ok) return;
+    g.set({ x: 50, y: 50, z: 50 }, 1); // jauh, chunk lain
+    const r = apply({ planId: p.planId, idempotencyKey: key }, g, REG);
+    expect(r.ok).toBe(true);
+    expect(g.get({ x: 1, y: 1, z: 1 })).toBe(2401);
+  });
+});
+
+describe("apply: guard re-check (bukan cuma dry-run)", () => {
+  it("region guard berubah antara plan dan apply → guard-mismatch", () => {
+    clearPlans();
+    resetIdempotency();
+    const g = newGrid();
+    const region = { from: { x: 0, y: 0, z: 0 }, to: { x: 3, y: 3, z: 3 } };
+    const guards = [{ region, expectedHash: g.regionHash(region) }];
+    const p = plan(req({ guards, ops: [{ type: "place", at: { x: 10, y: 0, z: 0 }, block: SB }] }), g, REG);
+    if (!p.ok) return;
+    g.set({ x: 0, y: 0, z: 0 }, 2399); // ubah region guard
+    const r = apply({ planId: p.planId, idempotencyKey: key }, g, REG);
+    expect(!r.ok && r.error.kind).toBe("guard-mismatch");
+  });
+});
+
+describe("konsistensi fold: apply → grid ≡ fold(events)", () => {
+  it("apply lalu fold event yang sama = konten identik (semua sel wilayah)", () => {
+    clearPlans();
+    resetIdempotency();
+    const g = newGrid();
+    const ops = [
+      { type: "box", from: { x: 0, y: 0, z: 0 }, to: { x: 2, y: 2, z: 2 }, block: SB },
+      { type: "remove", from: { x: 1, y: 1, z: 1 }, to: { x: 1, y: 1, z: 1 } },
+    ] as unknown as PlanRequest["ops"];
+
+    const p = plan(req({ ops }), g, REG);
+    if (!p.ok) throw new Error("plan gagal");
+
+    // before-state (null = air)
+    const before = new Map<string, number | null>();
+    for (let z = 0; z <= 2; z++) for (let y = 0; y <= 2; y++) for (let x = 0; x <= 2; x++) before.set(`${x},${y},${z}`, g.get({ x, y, z }));
+
+    const a = apply({ planId: p.planId, idempotencyKey: key }, g, REG);
+    if (!a.ok) throw new Error("apply gagal");
+
+    // fold dari placements + before-state (apa yang dilakukan apply)
+    const placements = getPlanRecord(p.planId)!.placements;
+    const ev = {
+      rev: a.newRev,
+      ops: placements.map((pl) => ({
+        x: pl.coord.x,
+        y: pl.coord.y,
+        z: pl.coord.z,
+        from: before.get(`${pl.coord.x},${pl.coord.y},${pl.coord.z}`) ?? null,
+        to: REG.get(pl.block.name)!.runtimeId === 0 ? null : REG.get(pl.block.name)!.runtimeId,
+      })),
+    };
+
+    const folded = foldEvents([ev], BOUNDS);
+    let same = true;
+    for (let z = 0; z <= 2; z++) for (let y = 0; y <= 2; y++) for (let x = 0; x <= 2; x++) {
+      if ((folded.get({ x, y, z }) ?? 0) !== (g.get({ x, y, z }) ?? 0)) same = false;
+    }
+    expect(same).toBe(true);
+    expect(a.changed).toBeGreaterThan(0);
+    expect(g.rev).toBe(a.newRev);
+  });
+});
+
+describe("property: plan deterministik & apply efek tunggal", () => {
+  it("plan untuk grid sama selalu planId sama; apply key sama = 1 efek", () => {
+    clearPlans();
+    resetIdempotency();
+    const g = newGrid();
+    const ops = [
+      { type: "box", from: { x: 0, y: 0, z: 0 }, to: { x: 2, y: 2, z: 2 }, mode: "hollow", block: SB },
+      { type: "line", from: { x: 0, y: 0, z: 0 }, to: { x: 5, y: 3, z: 0 }, block: ST },
+    ] as unknown as PlanRequest["ops"];
+    const p1 = plan(req({ ops }), g, REG);
+    const p2 = plan(req({ ops }), g, REG);
+    if (!p1.ok || !p2.ok) throw new Error("plan gagal");
+    expect(p1.planId).toBe(p2.planId);
+    const k2 = "idemkey012346";
+    const a1 = apply({ planId: p1.planId, idempotencyKey: k2 }, g, REG);
+    const rev1 = g.rev;
+    expect(a1.ok).toBe(true);
+    const a2 = apply({ planId: p1.planId, idempotencyKey: k2 }, g, REG);
+    expect(a2.ok && a2.replayed).toBe(true);
+    expect(g.rev).toBe(rev1);
+  });
+});

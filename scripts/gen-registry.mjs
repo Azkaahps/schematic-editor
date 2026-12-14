@@ -20,6 +20,8 @@ const bundle = {
     return {
       name: "minecraft:" + b.name,
       runtimeId: b.defaultState,
+      minStateId: b.minStateId ?? b.defaultState,
+      maxStateId: b.maxStateId ?? b.defaultState,
       states,
       defaultProps: defaults,
       boundingBox: b.boundingBox === "block" ? "block" : "empty",
