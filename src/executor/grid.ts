@@ -139,6 +139,13 @@ export class Grid {
     };
   }
 
+  /** enumerasi sel terisi (untuk verifier/analisis) */
+  entries(): Array<{ coord: Vec3; runtimeId: number }> {
+    const out: Array<{ coord: Vec3; runtimeId: number }> = [];
+    for (const [k, rt] of this.blocks) out.push({ coord: this.coordOf(k), runtimeId: rt });
+    return out;
+  }
+
   get(c: Vec3): number | null {
     if (this.bx1 < this.bx0) return null;
     if (c.x < this.bx0 || c.x > this.bx1 || c.y < this.by0 || c.y > this.by1 || c.z < this.bz0 || c.z > this.bz1) return null;
