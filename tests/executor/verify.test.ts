@@ -8,18 +8,20 @@ const REG: BlockRegistry = {
   sourceHash: "s",
   get(name: string): BlockDef | undefined {
     const map: Record<string, BlockDef> = {
-      "minecraft:air": { name: "minecraft:air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "empty" },
-      "minecraft:stone": { name: "minecraft:stone", runtimeId: 1, minStateId: 1, maxStateId: 1, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block" },
-      "minecraft:stone_bricks": { name: "minecraft:stone_bricks", runtimeId: 2401, minStateId: 2401, maxStateId: 2401, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block" },
-      "minecraft:sand": { name: "minecraft:sand", runtimeId: 12, minStateId: 12, maxStateId: 12, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block" },
-      "minecraft:lantern": { name: "minecraft:lantern", runtimeId: 500, minStateId: 500, maxStateId: 500, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "empty" },
-      "minecraft:oak_door": { name: "minecraft:oak_door", runtimeId: 600, minStateId: 600, maxStateId: 600, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block" },
-      "minecraft:structure_void": { name: "minecraft:structure_void", runtimeId: 601, minStateId: 601, maxStateId: 601, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "empty" },
+      "minecraft:air": { name: "minecraft:air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "empty", fullCube: false },
+      "minecraft:stone": { name: "minecraft:stone", runtimeId: 1, minStateId: 1, maxStateId: 1, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block", fullCube: true },
+      "minecraft:stone_bricks": { name: "minecraft:stone_bricks", runtimeId: 2401, minStateId: 2401, maxStateId: 2401, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block", fullCube: true },
+      "minecraft:sand": { name: "minecraft:sand", runtimeId: 12, minStateId: 12, maxStateId: 12, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block", fullCube: true },
+      "minecraft:lantern": { name: "minecraft:lantern", runtimeId: 500, minStateId: 500, maxStateId: 500, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block", fullCube: false },
+      "minecraft:red_carpet": { name: "minecraft:red_carpet", runtimeId: 555, minStateId: 555, maxStateId: 555, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block", fullCube: false },
+      "minecraft:oak_slab": { name: "minecraft:oak_slab", runtimeId: 556, minStateId: 556, maxStateId: 556, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block", fullCube: false },
+      "minecraft:oak_door": { name: "minecraft:oak_door", runtimeId: 600, minStateId: 600, maxStateId: 600, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block", fullCube: false },
+      "minecraft:structure_void": { name: "minecraft:structure_void", runtimeId: 601, minStateId: 601, maxStateId: 601, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "empty", fullCube: false },
     };
     return map[name];
   },
   idOf(rt: number): string | undefined {
-    const m: Record<number, string> = { 0: "minecraft:air", 1: "minecraft:stone", 12: "minecraft:sand", 500: "minecraft:lantern", 600: "minecraft:oak_door", 601: "minecraft:structure_void", 2401: "minecraft:stone_bricks" };
+    const m: Record<number, string> = { 0: "minecraft:air", 1: "minecraft:stone", 12: "minecraft:sand", 500: "minecraft:lantern", 555: "minecraft:red_carpet", 556: "minecraft:oak_slab", 600: "minecraft:oak_door", 601: "minecraft:structure_void", 2401: "minecraft:stone_bricks" };
     return m[rt];
   },
   decode: () => undefined,
@@ -80,15 +82,36 @@ describe("verify: diff_whitelist", () => {
 });
 
 describe("verify: no_floating & no_gravity_floating", () => {
-  it("blok melayang (air di bawah) → fail", () => {
+  it("blok melayang (komponen tak menyentuh tanah) → warning (soft); strict → fail", () => {
     const g = grid([[5, 5, 5, SB]]);
     const r = verifyPhase(g, REG, { checks: ["no_floating"] });
-    expect(findCheck(r, "no_floating").result).toBe("fail");
+    expect(findCheck(r, "no_floating").result).toBe("warning");
+    expect(r.ok).toBe(true); // soft: tidak menggagalkan fase tanpa strict
+    const rs = verifyPhase(g, REG, { checks: ["no_floating"], strict: true });
+    expect(findCheck(rs, "no_floating").result).toBe("fail");
+    expect(rs.ok).toBe(false);
   });
 
   it("blok di atas full-cube → pass; di tanah (bounds.min.y) → pass", () => {
     // kolom: stone di tanah y=0 menyangga stone_bricks di y=1
     const g = grid([[5, 1, 5, SB], [5, 0, 5, ST], [7, 0, 7, SB]]);
+    const r = verifyPhase(g, REG, { checks: ["no_floating"] });
+    expect(r.ok).toBe(true);
+  });
+
+  it("lengkungan/jembatan tersambung ke tanah → pass (konektivitas, bukan full-cube di bawah)", () => {
+    // lengkung: dua pilar di tanah + bentang di atas (tanpa dukungan langsung di bawah bentang)
+    const g = grid([
+      [5, 0, 5, ST], [5, 1, 5, ST], [5, 2, 5, ST], // pilar kiri
+      [9, 0, 5, ST], [9, 1, 5, ST], [9, 2, 5, ST], // pilar kanan
+      [5, 3, 5, SB], [6, 3, 5, SB], [7, 3, 5, SB], [8, 3, 5, SB], [9, 3, 5, SB], // bentang MENUMPU di pilar
+    ]);
+    const r = verifyPhase(g, REG, { checks: ["no_floating"] });
+    expect(findCheck(r, "no_floating").result).toBe("pass");
+  });
+
+  it("lantai karpet di tanah → pass; karpet di atas slab → terhubung lewat slab → pass", () => {
+    const g = grid([[5, 1, 5, 555], [5, 0, 5, 556]]); // carpet rt555, slab rt556 (non-full-cube, non-blok)
     const r = verifyPhase(g, REG, { checks: ["no_floating"] });
     expect(r.ok).toBe(true);
   });
@@ -100,10 +123,16 @@ describe("verify: no_floating & no_gravity_floating", () => {
   });
 
   it("gravity block (sand) melayang → fail no_gravity; di atas stone → pass", () => {
-    const floating = grid([[5, 5, 5, 12]]);
+    // sand di atas tanah (y>groundY), bawah = air → fail
+    const floating = grid([[5, 5, 5, 12], [4, 4, 4, ST]]); // groundY=4, sand y=5 tanpa stone di bawah
     expect(findCheck(verifyPhase(floating, REG, { checks: ["no_gravity_floating"] }), "no_gravity_floating").result).toBe("fail");
     const supported = grid([[5, 5, 5, 12], [5, 4, 5, ST]]);
     expect(verifyPhase(supported, REG, { checks: ["no_gravity_floating"] }).ok).toBe(true);
+  });
+
+  it("sand di atas slab (non-full-cube) → fail no_gravity (slab bukan penyangga gravitasi)", () => {
+    const g = grid([[5, 5, 5, 12], [5, 4, 5, 556]]);
+    expect(findCheck(verifyPhase(g, REG, { checks: ["no_gravity_floating"] }), "no_gravity_floating").result).toBe("fail");
   });
 });
 
@@ -204,12 +233,25 @@ describe("verify: symmetry", () => {
     return g;
   };
 
-  it("simetris sumbu X → pass; asimetris → fail", () => {
+  it("simetris sumbu X → pass; asimetris → warning (soft); strict → fail", () => {
     const r = verifyPhase(symGrid([[1, 0, 1, SB], [2, 0, 1, SB], [3, 0, 1, SB]]), REG, { checks: ["symmetry"], symmetry: { x: true } });
     expect(r.ok).toBe(true);
 
     const r2 = verifyPhase(symGrid([[1, 0, 1, SB], [2, 0, 1, SB], [3, 0, 1, SB], [3, 0, 2, SB]]), REG, { checks: ["symmetry"], symmetry: { x: true } });
-    expect(findCheck(r2, "symmetry").result).toBe("fail");
+    expect(findCheck(r2, "symmetry").result).toBe("warning");
+    expect(r2.ok).toBe(true);
+    const r3 = verifyPhase(symGrid([[1, 0, 1, SB], [2, 0, 1, SB], [3, 0, 1, SB], [3, 0, 2, SB]]), REG, { checks: ["symmetry"], symmetry: { x: true }, strict: true });
+    expect(findCheck(r3, "symmetry").result).toBe("fail");
+    expect(r3.ok).toBe(false);
+  });
+
+  it("axis eksplisit: cermin di x=2 meski bounds asimetris", () => {
+    // bounds 0..4 tapi blok hanya di 1..3 dengan axis eksplisit x=2 → simetris
+    const r = verifyPhase(symGrid([[1, 0, 1, SB], [3, 0, 1, SB]]), REG, { checks: ["symmetry"], symmetry: { x: true, axis: { x: 2 } } });
+    expect(r.ok).toBe(true);
+    // axis bergeser ke x=3 → (1,0,1) pasangannya (5,0,1) kosong → asimetris (warning)
+    const r2 = verifyPhase(symGrid([[1, 0, 1, SB], [3, 0, 1, SB]]), REG, { checks: ["symmetry"], symmetry: { x: true, axis: { x: 3 } } });
+    expect(findCheck(r2, "symmetry").result).toBe("warning");
   });
 
   it("structure_void = wildcard (boleh tak berpasangan)", () => {

@@ -12,8 +12,20 @@ const mcdataDir = process.argv[3] ?? "node_modules/minecraft-data/minecraft-data
 
 const reports = JSON.parse(readFileSync(reportsPath, "utf8"));
 const mcdataBlocks = JSON.parse(readFileSync(`${mcdataDir}/blocks.json`, "utf8"));
+const shapes = JSON.parse(readFileSync(`${mcdataDir}/blockCollisionShapes.json`, "utf8"));
 const boundingBoxOf = new Map();
+const fullCubeOf = new Map();
 for (const b of mcdataBlocks) boundingBoxOf.set("minecraft:" + b.name, b.boundingBox === "block" ? "block" : "empty");
+// fullCube = semua collision shape blok == AABB [0,0,0,1,1,1] (boundingBox "block"
+// TIDAK cukup: karpet/slab/stairs/door juga "block" tapi bukan kubus penuh)
+for (const [name, sidRaw] of Object.entries(shapes.blocks)) {
+  const ids = Array.isArray(sidRaw) ? sidRaw : [sidRaw];
+  const all = ids.every((id) => {
+    const shape = shapes.shapes[String(id)];
+    return shape && shape.length === 1 && shape[0][0] === 0 && shape[0][1] === 0 && shape[0][2] === 0 && shape[0][3] === 1 && shape[0][4] === 1 && shape[0][5] === 1;
+  });
+  fullCubeOf.set("minecraft:" + name, all);
+}
 
 const blocks = [];
 for (const [name, entry] of Object.entries(reports)) {
@@ -37,7 +49,8 @@ for (const [name, entry] of Object.entries(reports)) {
     statesList,
     defaultProps: def.props,
     boundingBox: boundingBoxOf.get(name) ?? "block",
-  });
+    fullCube: fullCubeOf.get(name) ?? boundingBoxOf.get(name) === "block",
+    });
 }
 
 const bundle = { version: "26.2-paper", blocks };

@@ -1,0 +1,12 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-core.json",
+  "mutate": ["src/executor/verify.ts", "src/executor/plan.ts", "src/executor/expand.ts"],
+  "testRunner": "vitest",
+  "concurrency": 2,
+  "tempDirName": ".stryker-tmp",
+  "reporters": ["progress", "json"],
+  "jsonReporter": { "fileName": "reports/mutation/mutation.json" },
+  "coverageAnalysis": "off",
+  "disableBail": true,
+  "timeoutMs": 30000
+}

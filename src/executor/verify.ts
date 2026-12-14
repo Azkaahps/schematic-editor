@@ -5,8 +5,17 @@ import type { Grid } from "./grid";
 
 /**
  * verify — verifikasi struktural tanpa vision (SPEC §7, §11).
- * Grid = ground truth. v1: blocking = boundingBox "block" minus door/trapdoor
- * (passable); support = full-cube di bawah; BFS = celah passable tinggi 2.
+ * v2 (review Manuel #2):
+ * - blocking/support memakai FULL CUBE dari collision shapes, bukan boundingBox
+ *   "block" (karpet/slab/stairs/door ikut "block" tapi bukan kubus penuh).
+ * - no_floating = KONEKTIVITAS: flood-fill 6-arah dari tanah lewat semua blok
+ *   non-air; komponen yang tidak menyentuh tanah = melayang.
+ * - severity: hard-fail = expect, diff_whitelist, wall_continuous,
+ *   no_gravity_floating; soft = no_floating, symmetry (warning kecuali
+ *   cfg.strict → ikut gating).
+ * - symmetry: axis boleh dideklarasikan eksplisit (fallback pusat bounds).
+ * - door_reachable per-lantai: region & openings dideklarasikan per fase
+ *   (bangunan bertingkat: deklarasikan lantai per fase di plan.json).
  */
 
 export const CHECK_NAMES = ["wall_continuous", "no_floating", "door_reachable", "no_gravity_floating", "symmetry", "diff_whitelist"] as const;
@@ -38,7 +47,9 @@ export interface PhaseChecks {
   checks: CheckName[];
   allowFloating?: string[];
   openings?: Array<{ coord: Vec3; height?: number }>;
-  symmetry?: { x?: boolean; z?: boolean };
+  symmetry?: { x?: boolean; z?: boolean; axis?: { x?: number; z?: number } };
+  /** soft check (no_floating/symmetry) ikut gating. */
+  strict?: boolean;
 }
 
 export interface VerifyFinding {
@@ -47,9 +58,11 @@ export interface VerifyFinding {
   note: string;
 }
 
+export type CheckResult = "pass" | "fail" | "warning" | "inconclusive";
+
 export interface VerifyCheck {
   name: CheckName | "expect";
-  result: "pass" | "fail" | "inconclusive";
+  result: CheckResult;
   detail: string;
   findings?: VerifyFinding[];
 }
@@ -68,16 +81,24 @@ const fail = (name: VerifyCheck["name"], detail: string, findings: VerifyFinding
   findings: findings.slice(0, MAX_FINDINGS),
 });
 const pass = (name: VerifyCheck["name"], detail: string): VerifyCheck => ({ name, result: "pass", detail });
+/** soft check: warning kecuali strict. */
+const soft = (cfg: PhaseChecks, name: VerifyCheck["name"], detail: string, findings: VerifyFinding[] = []): VerifyCheck => ({
+  name,
+  result: cfg.strict ? "fail" : "warning",
+  detail,
+  findings: findings.slice(0, MAX_FINDINGS),
+});
 
-const isPassableExempt = (name: string): boolean => name.includes("door") || name.includes("trapdoor");
-
-function blocking(reg: BlockRegistry, rt: number): { name: string; blocks: boolean } {
-  if (rt === 0) return { name: "minecraft:air", blocks: false };
-  const name = reg.idOf(rt) ?? "minecraft:air";
+/** blocking sejati: FULL CUBE dari collision shapes (bukan boundingBox "block"). */
+function isFullCube(reg: BlockRegistry, rt: number): boolean {
+  if (rt === 0) return false;
+  const name = reg.idOf(rt) ?? "";
   const def = reg.get(name);
-  const isBlock = def?.boundingBox === "block" && !isPassableExempt(name);
-  return { name, blocks: isBlock };
+  if (!def) return false;
+  return def.fullCube ?? def.boundingBox === "block";
 }
+
+const DIR6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const;
 
 export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): VerifyResult {
   const checks: VerifyCheck[] = [];
@@ -89,6 +110,7 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
   }
 
   const bounds = grid.bounds;
+  const groundY = bounds ? Math.min(bounds.from.y, bounds.to.y) : 0;
 
   // ── expect: total kumulatif per blok ──
   if (cfg.expect) {
@@ -120,26 +142,76 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
     checks.push(findings.length ? fail("diff_whitelist", `${findings.length} sel di luar wilayah`, findings) : pass("diff_whitelist", "tidak ada perubahan di luar wilayah"));
   }
 
-  // ── no_floating: support = y tanah ATAU full-cube di bawah ATAU allowFloating ──
-  if (cfg.checks.includes("no_floating") || cfg.checks.includes("no_gravity_floating")) {
-    const groundY = bounds ? Math.min(bounds.from.y, bounds.to.y) : 0;
+  // ── no_floating: KONEKTIVITAS (flood-fill 6-arah dari tanah lewat non-air) ──
+  if (cfg.checks.includes("no_floating")) {
     const allowFloating = new Set([...DEFAULT_ALLOW_FLOATING, ...(cfg.allowFloating ?? [])]);
-    const findingsF = [];
-    const findingsG = [];
+    const isSolid = (rt: number): boolean => rt !== 0 && !allowFloating.has(reg.idOf(rt) ?? "");
+    const key = (c: Vec3): string => `${c.x},${c.y},${c.z}`;
+    const visited = new Set<string>();
+    const queue: Vec3[] = [];
+    for (const e of grid.entries()) {
+      if (e.coord.y === groundY && isSolid(e.runtimeId)) {
+        const k = key(e.coord);
+        if (!visited.has(k)) {
+          visited.add(k);
+          queue.push(e.coord);
+        }
+      }
+    }
+    while (queue.length > 0) {
+      const c = queue.pop()!;
+      for (const [dx, dy, dz] of DIR6) {
+        const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz };
+        const rt = grid.get(n) ?? 0;
+        if (isSolid(rt) && !visited.has(key(n))) {
+          visited.add(key(n));
+          queue.push(n);
+        }
+      }
+    }
+    // komponen non-air yang TIDAK terjangkau dari tanah = melayang (satu finding per komponen)
+    const findings: VerifyFinding[] = [];
+    const scanned = new Set<string>();
+    for (const e of grid.entries()) {
+      const k = key(e.coord);
+      if (visited.has(k) || scanned.has(k) || !isSolid(e.runtimeId)) continue;
+      const comp: Vec3[] = [e.coord];
+      scanned.add(k);
+      const q2: Vec3[] = [e.coord];
+      while (q2.length > 0) {
+        const c = q2.pop()!;
+        for (const [dx, dy, dz] of DIR6) {
+          const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz };
+          const nk = key(n);
+          if (scanned.has(nk)) continue;
+          const rt = grid.get(n) ?? 0;
+          if (isSolid(rt)) {
+            scanned.add(nk);
+            q2.push(n);
+            comp.push(n);
+          }
+        }
+      }
+      const first = comp[0]!;
+      findings.push({ coord: first, block: reg.idOf(grid.get(first) ?? 0) ?? "?", note: `komponen melayang (${comp.length} blok)` });
+    }
+    checks.push(
+      findings.length ? soft(cfg, "no_floating", `${findings.length} komponen tak menyentuh tanah`, findings) : pass("no_floating", "semua blok terhubung ke tanah"),
+    );
+  }
+
+  // ── no_gravity_floating: blok gravitasi butuh full-cube di bawah ──
+  if (cfg.checks.includes("no_gravity_floating")) {
+    const findings: VerifyFinding[] = [];
     for (const e of grid.entries()) {
       const c = e.coord;
       if (c.y === groundY) continue;
-      const below = grid.get({ x: c.x, y: c.y - 1, z: c.z }) ?? 0;
-      const belowName = reg.idOf(below) ?? "minecraft:air";
-      const supported = below !== 0 && reg.get(belowName)?.boundingBox === "block";
       const name = reg.idOf(e.runtimeId) ?? "?";
-      if (!supported) {
-        if (cfg.checks.includes("no_floating") && !allowFloating.has(name)) findingsF.push({ coord: c, block: name, note: "tidak didukung" });
-        if (cfg.checks.includes("no_gravity_floating") && GRAVITY_BLOCKS.has(name)) findingsG.push({ coord: c, block: name, note: "blok gravitasi melayang" });
-      }
+      if (!GRAVITY_BLOCKS.has(name)) continue;
+      const below = grid.get({ x: c.x, y: c.y - 1, z: c.z }) ?? 0;
+      if (!isFullCube(reg, below)) findings.push({ coord: c, block: name, note: "blok gravitasi tanpa full-cube di bawah" });
     }
-    if (cfg.checks.includes("no_floating")) checks.push(findingsF.length ? fail("no_floating", `${findingsF.length} blok melayang`, findingsF) : pass("no_floating", "semua blok didukung"));
-    if (cfg.checks.includes("no_gravity_floating")) checks.push(findingsG.length ? fail("no_gravity_floating", `${findingsG.length} blok gravitasi melayang`, findingsG) : pass("no_gravity_floating", "blok gravitasi didukung"));
+    checks.push(findings.length ? fail("no_gravity_floating", `${findings.length} blok gravitasi tak tersangga`, findings) : pass("no_gravity_floating", "blok gravitasi tersangga"));
   }
 
   // ── wall_continuous: perimeter allowedRegion solid, kecuali openings ──
@@ -176,7 +248,7 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
         const walkable = (c: Vec3): boolean => {
           const rt = grid.get(c) ?? 0;
           const rtUp = grid.get({ x: c.x, y: c.y + 1, z: c.z }) ?? 0;
-          return !blocking(reg, rt).blocks && !blocking(reg, rtUp).blocks;
+          return !isFullCube(reg, rt) && !isFullCube(reg, rtUp);
         };
         const inRegion = (c: Vec3): boolean => c.x >= b.x0 - 1 && c.x <= b.x1 + 1 && c.y >= b.y0 && c.y <= b.y1 && c.z >= b.z0 - 1 && c.z <= b.z1 + 1;
         const queue: Vec3[] = [];
@@ -188,7 +260,6 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
             queue.push(c);
           }
         };
-        // mulai: sel di luar tiap muka (x=bx0-1, bx1+1, z=bz0-1, z=bz1+1), y0..y1
         for (let y = b.y0; y <= b.y1; y++)
           for (let z = b.z0; z <= b.z1; z++) {
             push({ x: b.x0 - 1, y, z });
@@ -199,13 +270,11 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
             push({ x, y, z: b.z0 - 1 });
             push({ x, y, z: b.z1 + 1 });
           }
-        let reached = new Set<string>();
+        const reached = new Set<string>();
         while (queue.length > 0) {
           const c = queue.shift()!;
           if (goals.includes(`${c.x},${c.y},${c.z}`)) reached.add(`${c.x},${c.y},${c.z}`);
-          for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const) {
-            push({ x: c.x + dx, y: c.y + dy, z: c.z + dz });
-          }
+          for (const [dx, dy, dz] of DIR6) push({ x: c.x + dx, y: c.y + dy, z: c.z + dz });
         }
         const unreachable = (cfg.openings ?? []).filter((o) => !reached.has(`${o.coord.x},${o.coord.y},${o.coord.z}`));
         checks.push(
@@ -217,7 +286,7 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
     }
   }
 
-  // ── symmetry: mirror X dan/atau Z; structure_void = wildcard ──
+  // ── symmetry: mirror X/Z dengan axis eksplisit (fallback pusat bounds); void = wildcard ──
   if (cfg.checks.includes("symmetry")) {
     const sym = cfg.symmetry ?? {};
     const findings: VerifyFinding[] = [];
@@ -225,8 +294,8 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
     for (const e of grid.entries()) cells.set(`${e.coord.x},${e.coord.y},${e.coord.z}`, e.runtimeId);
     const voidRt = reg.get("minecraft:structure_void")?.runtimeId ?? -1;
     const b = bounds ? normBox(bounds) : cfg.allowedRegion ? normBox(cfg.allowedRegion) : null;
-    const mirroredX = (x: number): number => (b ? b.x0 + b.x1 - x : x);
-    const mirroredZ = (z: number): number => (b ? b.z0 + b.z1 - z : z);
+    const mirrorX = (x: number): number => (sym.axis?.x !== undefined ? 2 * sym.axis.x - x : b ? b.x0 + b.x1 - x : x);
+    const mirrorZ = (z: number): number => (sym.axis?.z !== undefined ? 2 * sym.axis.z - z : b ? b.z0 + b.z1 - z : z);
     const isVoid = (rt: number): boolean => rt === voidRt;
     for (const [k, rt] of cells) {
       const [sx, sy2, sz] = k.split(",");
@@ -234,8 +303,8 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
       const y = Number(sy2);
       const z = Number(sz);
       const pairs: Array<[string, string]> = [];
-      if (sym.x) pairs.push([`${mirroredX(x)},${y},${z}`, "X"]);
-      if (sym.z) pairs.push([`${x},${y},${mirroredZ(z)}`, "Z"]);
+      if (sym.x) pairs.push([`${mirrorX(x)},${y},${z}`, "X"]);
+      if (sym.z) pairs.push([`${x},${y},${mirrorZ(z)}`, "Z"]);
       for (const [pk, axis] of pairs) {
         if (isVoid(rt)) continue; // wildcard: boleh tak berpasangan
         const prt = cells.get(pk) ?? 0;
@@ -245,8 +314,8 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
         }
       }
     }
-    checks.push(findings.length ? fail("symmetry", `${findings.length} sel asimetris`, findings) : pass("symmetry", "simetris"));
+    checks.push(findings.length ? soft(cfg, "symmetry", `${findings.length} sel asimetris`, findings) : pass("symmetry", "simetris"));
   }
 
-  return { ok: checks.every((c) => c.result === "pass"), checks };
+  return { ok: checks.every((c) => c.result !== "fail"), checks };
 }

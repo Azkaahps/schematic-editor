@@ -17,6 +17,8 @@ export const LIMITS = {
   REVISI_PER_FASE: 4,
   FIX_PER_FASE: 3,
   LOOP_SAME_ERROR: 2,
+  /** lebar rentang expect maks (cek plan.json agar agent tidak longgar sendiri). */
+  MAX_EXPECT_SPAN: 1024,
 } as const;
 
 export const AIR = "minecraft:air";
@@ -208,6 +210,8 @@ export interface BlockDef {
   defaultProps: Record<string, string>;
   /** boundingBox "block" = full cube (penyangga/blocking); "empty" = non-blok. */
   boundingBox: "empty" | "block";
+  /** full cube SEJATI dari collision shapes (karpet/slab/stairs "block" tapi BUKAN full). */
+  fullCube?: boolean;
 }
 
 export interface BlockRegistry {
