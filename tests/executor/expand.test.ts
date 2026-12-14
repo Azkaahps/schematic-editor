@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import fc from "fast-check";
 import { expandAll, applyAnchor, type ExpandCtx } from "../../src/executor/expand";
+import { decodeState, encodeState } from "../../src/executor/registry";
 import { LIMITS, WORLD_ANCHOR, type Anchor, type BlockDef, type BlockRegistry, type Op, type Vec3 } from "../../src/executor/types";
 
 // ── stub registry (implementasi nyata menyusul di langkah 3) ──
@@ -8,15 +9,20 @@ const STUB_REGISTRY: BlockRegistry = {
   version: "stub-1.0",
   get(name: string): BlockDef | undefined {
     const map: Record<string, BlockDef> = {
-      "minecraft:air": { name: "minecraft:air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, defaultProps: {}, boundingBox: "empty" },
-      "minecraft:stone_bricks": { name: "minecraft:stone_bricks", runtimeId: 2401, minStateId: 2401, maxStateId: 2401, states: {}, defaultProps: {}, boundingBox: "block" },
-      "minecraft:stone": { name: "minecraft:stone", runtimeId: 1, minStateId: 1, maxStateId: 1, states: {}, defaultProps: {}, boundingBox: "block" },
+      "minecraft:air": { name: "minecraft:air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "empty" },
+      "minecraft:stone_bricks": { name: "minecraft:stone_bricks", runtimeId: 2401, minStateId: 2401, maxStateId: 2401, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block" },
+      "minecraft:stone": { name: "minecraft:stone", runtimeId: 1, minStateId: 1, maxStateId: 1, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block" },
       "minecraft:oak_stairs": {
         name: "minecraft:oak_stairs",
         runtimeId: 3918,
         minStateId: 3907,
         maxStateId: 3986,
         states: { facing: ["north", "south", "east", "west"], half: ["top", "bottom"], waterlogged: ["true", "false"] },
+        stateDecode: [
+          { name: "facing", numValues: 4 },
+          { name: "half", numValues: 2 },
+          { name: "waterlogged", numValues: 2 },
+        ],
         defaultProps: { facing: "north", half: "bottom", waterlogged: "false" },
         boundingBox: "block",
       },
@@ -26,6 +32,18 @@ const STUB_REGISTRY: BlockRegistry = {
   idOf(runtimeId: number): string | undefined {
     const m: Record<number, string> = { 0: "minecraft:air", 1: "minecraft:stone", 2401: "minecraft:stone_bricks" };
     return m[runtimeId];
+  },
+  decode(runtimeId: number): { name: string; props: Record<string, string> } | undefined {
+    const name = this.idOf(runtimeId);
+    if (!name) return undefined;
+    const def = this.get(name)!;
+    return { name, props: decodeState(def, runtimeId) };
+  },
+  encode(name: string, props: Record<string, string>): number | undefined {
+    const def = this.get(name);
+    if (!def) return undefined;
+    const rt = encodeState(def, props);
+    return rt !== undefined && rt <= def.maxStateId ? rt : undefined;
   },
   suggest(name: string, limit = 5): string[] {
     return ["minecraft:stone_bricks"].slice(0, limit);

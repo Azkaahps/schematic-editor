@@ -3,21 +3,50 @@ import { z } from "zod";
 import { Grid, foldEvents } from "../../src/executor/grid";
 import { plan, getPlanRecord, clearPlans } from "../../src/executor/plan";
 import { apply, resetIdempotency } from "../../src/executor/apply";
+import { decodeState, encodeState } from "../../src/executor/registry";
 import { LIMITS, PlanRequestSchema, type BlockDef, type BlockRegistry, type PlanRequest, type Vec3 } from "../../src/executor/types";
 
 const REG: BlockRegistry = {
   version: "stub",
   get(name: string): BlockDef | undefined {
     const map: Record<string, BlockDef> = {
-      "minecraft:air": { name: "minecraft:air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, defaultProps: {}, boundingBox: "empty" },
-      "minecraft:stone": { name: "minecraft:stone", runtimeId: 1, minStateId: 1, maxStateId: 1, states: {}, defaultProps: {}, boundingBox: "block" },
-      "minecraft:stone_bricks": { name: "minecraft:stone_bricks", runtimeId: 2401, minStateId: 2401, maxStateId: 2401, states: {}, defaultProps: {}, boundingBox: "block" },
+      "minecraft:air": { name: "minecraft:air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "empty" },
+      "minecraft:stone": { name: "minecraft:stone", runtimeId: 1, minStateId: 1, maxStateId: 1, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block" },
+      "minecraft:stone_bricks": { name: "minecraft:stone_bricks", runtimeId: 2401, minStateId: 2401, maxStateId: 2401, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block" },
+      "minecraft:oak_stairs": {
+        name: "minecraft:oak_stairs",
+        runtimeId: 3918,
+        minStateId: 3907,
+        maxStateId: 3986,
+        states: { facing: ["north", "south", "west", "east"], half: ["top", "bottom"], shape: ["straight", "inner_left", "inner_right", "outer_left", "outer_right"], waterlogged: ["true", "false"] },
+        stateDecode: [
+          { name: "facing", numValues: 4 },
+          { name: "half", numValues: 2 },
+          { name: "shape", numValues: 5 },
+          { name: "waterlogged", numValues: 2 },
+        ],
+        defaultProps: { facing: "north", half: "bottom", shape: "straight", waterlogged: "false" },
+        boundingBox: "block",
+      },
     };
     return map[name];
   },
   idOf(runtimeId: number): string | undefined {
+    if (runtimeId >= 3907 && runtimeId <= 3986) return "minecraft:oak_stairs";
     const m: Record<number, string> = { 0: "minecraft:air", 1: "minecraft:stone", 2401: "minecraft:stone_bricks" };
     return m[runtimeId];
+  },
+  decode(runtimeId: number): { name: string; props: Record<string, string> } | undefined {
+    const name = this.idOf(runtimeId);
+    if (!name) return undefined;
+    const def = this.get(name)!;
+    return { name, props: decodeState(def, runtimeId) };
+  },
+  encode(name: string, props: Record<string, string>): number | undefined {
+    const def = this.get(name);
+    if (!def) return undefined;
+    const rt = encodeState(def, props);
+    return rt !== undefined && rt <= def.maxStateId ? rt : undefined;
   },
   suggest: () => [],
 };
@@ -130,6 +159,80 @@ describe("plan: replace/remove (grid-aware)", () => {
     expect(r.ok && r.stats.expandedCells).toBe(1); // (10,0,1) dari lokal (1,0,0)
   });
 });
+
+it("replace match memfilter props hasil decode (bukan cuma id)", () => {
+    clearPlans();
+    const g = newGrid();
+    // dua oak_stairs: satu half=top, satu half=bottom (state-id via encode)
+    const top = REG.encode("minecraft:oak_stairs", { facing: "north", half: "top", shape: "straight", waterlogged: "false" })!;
+    const bottom = REG.encode("minecraft:oak_stairs", { facing: "north", half: "bottom", shape: "straight", waterlogged: "false" })!;
+    g.set({ x: 1, y: 0, z: 0 }, top);
+    g.set({ x: 2, y: 0, z: 0 }, bottom);
+    const r = plan(
+      req({
+        ops: [
+          {
+            type: "replace",
+            from: { x: 0, y: 0, z: 0 },
+            to: { x: 3, y: 0, z: 0 },
+            match: { id: "minecraft:oak_stairs", props: { half: "top" } },
+            block: SB,
+          },
+        ],
+      }),
+      g,
+      REG,
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.stats.expandedCells).toBe(1); // hanya half=top
+  });
+
+  it("overlap antar-op: op berindeks lebih besar menang + overlappedCells", () => {
+    clearPlans();
+    const g = newGrid();
+    const r = plan(
+      req({
+        ops: [
+          { type: "place", at: { x: 5, y: 5, z: 5 }, block: ST },
+          { type: "place", at: { x: 5, y: 5, z: 5 }, block: SB },
+        ],
+      }),
+      g,
+      REG,
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.stats.expandedCells).toBe(1); // dedupe
+    expect(r.stats.overlappedCells).toBe(1);
+    const a = apply({ planId: r.planId, idempotencyKey: key }, g, REG);
+    expect(a.ok).toBe(true);
+    expect(g.get({ x: 5, y: 5, z: 5 })).toBe(2401); // op kedua menang
+  });
+
+  it("touchedHash granular: chunk KOSONG di antara dua op tidak menyeret plan", () => {
+    clearPlans();
+    resetIdempotency();
+    const g = newGrid();
+    // placement di chunk (0,0,0) dan (2,0,0); chunk (1,0,0) di antaranya kosong
+    const p = plan(
+      req({
+        ops: [
+          { type: "place", at: { x: 0, y: 0, z: 0 }, block: SB },
+          { type: "place", at: { x: 70, y: 0, z: 0 }, block: ST },
+        ],
+      }),
+      g,
+      REG,
+    );
+    if (!p.ok) throw new Error("plan gagal");
+    // edit di chunk tengah (1,0,0) — TIDAK membatalkan (bbox lama akan membatalkan)
+    g.set({ x: 40, y: 0, z: 0 }, 42);
+    const a = apply({ planId: p.planId, idempotencyKey: key }, g, REG);
+    expect(a.ok).toBe(true);
+    expect(g.get({ x: 0, y: 0, z: 0 })).toBe(2401);
+    expect(g.get({ x: 70, y: 0, z: 0 })).toBe(1);
+  });
 
 describe("plan: batas & guards", () => {
   it("di luar allowedRegion → outside-allowed-region", () => {

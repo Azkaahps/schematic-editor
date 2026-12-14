@@ -200,6 +200,8 @@ export interface BlockDef {
   minStateId: number;
   maxStateId: number;
   states: Record<string, string[]>;
+  /** urutan state + radix (mixed-radix: state TERAKHIR = digit LSB) — untuk decode/encode. */
+  stateDecode: Array<{ name: string; numValues: number }>;
   defaultProps: Record<string, string>;
   /** boundingBox "block" = full cube (penyangga/blocking); "empty" = non-blok. */
   boundingBox: "empty" | "block";
@@ -210,6 +212,10 @@ export interface BlockRegistry {
   get(name: string): BlockDef | undefined;
   /** Inverse map: runtimeId → nama blok (untuk match replace). */
   idOf(runtimeId: number): string | undefined;
+  /** Mixed-radix decode: runtimeId → {name, props penuh} | undefined. */
+  decode(runtimeId: number): { name: string; props: Record<string, string> } | undefined;
+  /** Mixed-radix encode: {name, props} → runtimeId | undefined (props harus lengkap/valid). */
+  encode(name: string, props: Record<string, string>): number | undefined;
   suggest(name: string, limit?: number): string[];
 }
 
@@ -219,6 +225,8 @@ export interface GridLike {
   get(coord: Vec3): number | null;
   set(coord: Vec3, runtimeId: number): void;
   regionHash(box: Box): string;
+  /** Hash sparse atas himpunan chunk yang memuat koordinat (touchedHash granular). */
+  hashChunks(coords: Vec3[]): string;
 }
 
 /** Semua state terisi default, key terurut (kanonik). */
@@ -239,6 +247,8 @@ export interface PlanStats {
   expandedCells: number;
   wouldChange: number;
   skipped: number;
+  /** jumlah sel yang disentuh ≥2 op dalam satu plan (op terakhir menang). */
+  overlappedCells: number;
   byBlock: Record<string, number>;
   bounds: Box | null;
 }

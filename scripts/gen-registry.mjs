@@ -6,16 +6,33 @@ import { readFileSync, writeFileSync } from "node:fs";
 const DIR = "node_modules/minecraft-data/minecraft-data/data/pc/26.1";
 const blocks = JSON.parse(readFileSync(`${DIR}/blocks.json`, "utf8"));
 
+// konvensi mixed-radix (diverifikasi vs prismarine-block):
+// offset = defaultState - minStateId; state TERAKHIR = digit paling tidak signifikan
+const decodeAt = (states, offset) => {
+  const props = {};
+  for (let i = states.length - 1; i >= 0; i--) {
+    const s = states[i];
+    const values = s.type === "bool" ? ["true", "false"] : s.values ?? [];
+    const idx = offset % s.num_values;
+    props[s.name] = values[idx] ?? String(idx);
+    offset = Math.floor(offset / s.num_values);
+  }
+  return props;
+};
+
 const bundle = {
   version: "26.1",
   blocks: blocks.map((b) => {
+    const statesOrdered = (b.states ?? []).map((s) => ({
+      name: s.name,
+      numValues: s.num_values,
+    }));
     const states = {};
-    const defaults = {};
+    const defaults = decodeAt(b.states ?? [], b.defaultState - (b.minStateId ?? b.defaultState));
     for (const s of b.states ?? []) {
       // state bool: values tidak dibawa data (hanya num_values:2) → ["true","false"]
       const values = s.type === "bool" ? ["true", "false"] : s.values ?? [];
       states[s.name] = values;
-      defaults[s.name] = s.type === "bool" ? "false" : values[0] ?? "0";
     }
     return {
       name: "minecraft:" + b.name,
@@ -23,6 +40,7 @@ const bundle = {
       minStateId: b.minStateId ?? b.defaultState,
       maxStateId: b.maxStateId ?? b.defaultState,
       states,
+      stateDecode: statesOrdered,
       defaultProps: defaults,
       boundingBox: b.boundingBox === "block" ? "block" : "empty",
     };

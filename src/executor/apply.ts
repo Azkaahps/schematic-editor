@@ -1,6 +1,6 @@
 import type { ApplyRequest, ApplyResult, BlockRegistry, GridLike } from "./types";
 import { LIMITS } from "./types";
-import { getPlanRecord, EMPTY_REGION_HASH, boundsOf } from "./plan";
+import { getPlanRecord, EMPTY_REGION_HASH } from "./plan";
 
 /**
  * apply — satu-satunya titik mutasi (SPEC §5.5, §8).
@@ -34,9 +34,8 @@ export function apply(req: ApplyRequest, grid: GridLike, registry: BlockRegistry
     }
   }
 
-  // touchedHash di-re-check
-  const box = boundsOf(rec.placements);
-  const actualHash = box ? grid.regionHash(box) : EMPTY_REGION_HASH;
+  // touchedHash di-re-check (hash sparse atas chunk placement — sama dengan plan)
+  const actualHash = rec.placements.length ? grid.hashChunks(rec.placements.map((p) => p.coord)) : EMPTY_REGION_HASH;
   if (actualHash !== rec.touchedHash) {
     return {
       ok: false,

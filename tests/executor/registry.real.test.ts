@@ -12,12 +12,13 @@ describe("registry nyata (minecraft-data pc/26.1)", () => {
     expect(stone.boundingBox).toBe("block");
 
     const stairs = reg.get("minecraft:oak_stairs")!;
-    expect(stairs.states.facing).toEqual(["east", "north", "south", "west"]);
-    expect(stairs.states.half).toEqual(["bottom", "top"]);
+    expect(stairs.states.facing).toEqual(["north", "south", "west", "east"]); // urutan data dijaga
+    expect(stairs.states.half).toEqual(["top", "bottom"]);
     expect(stairs.defaultProps.facing).toBe("north");
+    expect(stairs.defaultProps.half).toBe("bottom"); // decode defaultState (bukan values[0])
 
     const lantern = reg.get("minecraft:lantern")!;
-    expect(lantern.states.hanging).toEqual(["false", "true"]);
+    expect(lantern.states.hanging).toEqual(["true", "false"]);
 
     const water = reg.get("minecraft:water")!;
     expect(water.states.level?.length ?? 0).toBeGreaterThan(1);

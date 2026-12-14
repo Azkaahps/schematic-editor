@@ -13,9 +13,41 @@ export interface RegistryBundle {
     minStateId: number;
     maxStateId: number;
     states: Record<string, string[]>;
+    stateDecode: Array<{ name: string; numValues: number }>;
     defaultProps: Record<string, string>;
     boundingBox: "empty" | "block";
   }>;
+}
+
+/**
+ * Mixed-radix decode state-id → props (konvensi prismarine-block).
+ * offset = rt − minStateId; state TERAKHIR = digit LSB.
+ */
+export function decodeState(def: BlockDef, runtimeId: number): Record<string, string> {
+  const props: Record<string, string> = {};
+  let offset = runtimeId - def.minStateId;
+  for (let i = def.stateDecode.length - 1; i >= 0; i--) {
+    const st = def.stateDecode[i]!;
+    const values = def.states[st.name] ?? [];
+    const idx = offset % st.numValues;
+    props[st.name] = values[idx] ?? String(idx);
+    offset = Math.floor(offset / st.numValues);
+  }
+  return props;
+}
+
+/** Mixed-radix encode props → state-id (offset dari minStateId). Undefined bila prop invalid. */
+export function encodeState(def: BlockDef, props: Record<string, string>): number | undefined {
+  let offset = 0;
+  let mult = 1;
+  for (let i = def.stateDecode.length - 1; i >= 0; i--) {
+    const st = def.stateDecode[i]!;
+    const idx = (def.states[st.name] ?? []).indexOf(String(props[st.name]));
+    if (idx === -1) return undefined;
+    offset += idx * mult;
+    mult *= st.numValues;
+  }
+  return def.minStateId + offset;
 }
 
 export function levenshtein(a: string, b: string): number {
@@ -47,13 +79,14 @@ export function createRegistry(bundle: RegistryBundle): BlockRegistry {
       throw new Error(`registry: nama duplikat: ${blk.name}`);
     }
     const states: Record<string, string[]> = {};
-    for (const [k, v] of Object.entries(blk.states)) states[k] = [...v].sort();
+    for (const [k, v] of Object.entries(blk.states)) states[k] = [...v]; // urutan enum DIPERTAHANKAN (makna radix)
     map.set(blk.name, {
       name: blk.name,
       runtimeId: blk.runtimeId,
       minStateId: blk.minStateId,
       maxStateId: blk.maxStateId,
       states,
+      stateDecode: blk.stateDecode ?? Object.keys(states).map((name) => ({ name, numValues: states[name]!.length || 1 })),
       defaultProps: { ...blk.defaultProps },
       boundingBox: blk.boundingBox,
     });
@@ -81,6 +114,19 @@ export function createRegistry(bundle: RegistryBundle): BlockRegistry {
         else return name;
       }
       return undefined;
+    },
+    decode(runtimeId: number): { name: string; props: Record<string, string> } | undefined {
+      const name = this.idOf(runtimeId);
+      if (!name) return undefined;
+      const def = map.get(name);
+      if (!def) return undefined;
+      return { name, props: decodeState(def, runtimeId) };
+    },
+    encode(name: string, props: Record<string, string>): number | undefined {
+      const def = map.get(name);
+      if (!def) return undefined;
+      const rt = encodeState(def, props);
+      return rt !== undefined && rt <= def.maxStateId ? rt : undefined;
     },
     suggest(name: string, limit = 5): string[] {
       const q = name.toLowerCase();

@@ -222,6 +222,23 @@ export class Grid {
     return xxhash64(new TextEncoder().encode(hashes.map((h) => h[3]).join("")));
   }
 
+  /**
+   * Hash atas HIMPUNAN chunk (sparse, tanpa bbox perantara) — touchedHash plan.
+   * Perubahan di chunk yang sama dengan placement membatalkan (false-conflict
+   * aman); chunk kosong di antara dua op yang berjauhan TIDAK ikut terseret.
+   */
+  hashChunks(coords: Vec3[]): string {
+    const seen = new Map<string, [number, number, number]>();
+    for (const c of coords) {
+      const [cx, cy, cz] = chunkOf(c);
+      const ck = chunkStr(cx, cy, cz);
+      if (!seen.has(ck)) seen.set(ck, [cx, cy, cz]);
+    }
+    const keys = [...seen.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+    const hashes = keys.map(([cx, cy, cz]) => this.chunkHashOf(cx, cy, cz));
+    return xxhash64(new TextEncoder().encode(hashes.join("")));
+  }
+
   private chunkHashOf(cx: number, cy: number, cz: number): string {
     const ck = chunkStr(cx, cy, cz);
     if (!this.dirty.has(ck)) {

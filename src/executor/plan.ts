@@ -119,7 +119,7 @@ function gridAwareOp(
 
   let block: ResolvedBlock;
   if (op.type === "replace") {
-    // validasi `match` sebagai spec blok (id ada + props valid) meski props tidak dipakai untuk filter
+    // validasi `match` dan `block` (id ada + props valid)
     const matchRes = resolveBlock(op.match, ctx.palette, ctx.registry, oi);
     if ("error" in matchRes) return { error: matchRes.error };
     const blk = resolveBlock(op.block, ctx.palette, ctx.registry, oi);
@@ -140,10 +140,19 @@ function gridAwareOp(
           if (rt === null) continue; // sudah air → skip
           placements.push({ coord: world, block: AIR_BLOCK, opIndex: oi, onExisting: "overwrite" });
         } else {
-          // replace: cocok bila runtimeId sel == id blok match (via inverse map)
+          // replace: runtimeId sel cocok dengan id match, dan setiap prop match
+          // cocok dengan props hasil decode (props tak disebut = any)
           if (rt === null) continue;
-          const cellName = ctx.registry.idOf(rt);
-          if (cellName !== op.match.id) continue;
+          const cellDecoded = ctx.registry.decode(rt);
+          if (!cellDecoded || cellDecoded.name !== op.match.id) continue;
+          let propsMatch = true;
+          for (const [k, v] of Object.entries(op.match.props ?? {})) {
+            if (cellDecoded.props[k] !== String(v)) {
+              propsMatch = false;
+              break;
+            }
+          }
+          if (!propsMatch) continue;
           placements.push({ coord: world, block, opIndex: oi, onExisting: "overwrite" });
         }
         if (placements.length > ctx.maxExpanded) {
@@ -180,6 +189,20 @@ export function plan(req: PlanRequest, grid: GridLike, registry: BlockRegistry):
     }
   }
 
+  // aturan overlap: sel yang disentuh ≥2 op → op BERINDEKS LEBIH BESAR menang
+  // (dedupe; placement pertama sel itu dibuang). overlappedCells = sel yg overlap.
+  let overlappedCells = 0;
+  {
+    const byKey = new Map<string, ExpandedPlacement>();
+    for (const p of placements) {
+      const k = `${p.coord.x},${p.coord.y},${p.coord.z}`;
+      if (byKey.has(k)) overlappedCells++;
+      byKey.set(k, p);
+    }
+    placements.length = 0;
+    placements.push(...byKey.values());
+  }
+
   // koordinat & allowedRegion
   const allowed = req.allowedRegion ? normBox(req.allowedRegion) : null;
   for (const p of placements) {
@@ -200,8 +223,8 @@ export function plan(req: PlanRequest, grid: GridLike, registry: BlockRegistry):
     }
   }
 
-  const touchedBox = boundsOf(placements);
-  const touchedHash = touchedBox ? grid.regionHash(touchedBox) : EMPTY_REGION_HASH;
+  // touchedHash = hash sparse HANYA atas chunk yang memuat placement (bukan bbox)
+  const touchedHash = placements.length ? grid.hashChunks(placements.map((p) => p.coord)) : EMPTY_REGION_HASH;
 
   const canonical = canonicalJson({
     p: placements.map((p) => ({ c: [p.coord.x, p.coord.y, p.coord.z], b: p.block.name, p_: p.block.props, o: p.onExisting })),
@@ -230,8 +253,9 @@ export function plan(req: PlanRequest, grid: GridLike, registry: BlockRegistry):
     expandedCells: placements.length,
     wouldChange,
     skipped,
+    overlappedCells,
     byBlock,
-    bounds: touchedBox,
+    bounds: boundsOf(placements),
   };
 
   cache.set(planId, { planId, req, placements, touchedHash, baseRev: req.baseRev, at: Date.now() });
