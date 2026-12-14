@@ -196,6 +196,8 @@ export interface BlockDef {
   name: string;
   states: Record<string, string[]>;
   defaultProps: Record<string, string>;
+  /** boundingBox "block" = full cube (penyangga/blocking); "empty" = non-blok. */
+  boundingBox: "empty" | "block";
 }
 
 export interface BlockRegistry {

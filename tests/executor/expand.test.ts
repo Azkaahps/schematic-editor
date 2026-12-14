@@ -8,13 +8,14 @@ const STUB_REGISTRY: BlockRegistry = {
   version: "stub-1.0",
   get(name: string): BlockDef | undefined {
     const map: Record<string, BlockDef> = {
-      "minecraft:air": { name: "minecraft:air", states: {}, defaultProps: {} },
-      "minecraft:stone_bricks": { name: "minecraft:stone_bricks", states: {}, defaultProps: {} },
-      "minecraft:stone": { name: "minecraft:stone", states: {}, defaultProps: {} },
+      "minecraft:air": { name: "minecraft:air", states: {}, defaultProps: {}, boundingBox: "empty" },
+      "minecraft:stone_bricks": { name: "minecraft:stone_bricks", states: {}, defaultProps: {}, boundingBox: "block" },
+      "minecraft:stone": { name: "minecraft:stone", states: {}, defaultProps: {}, boundingBox: "block" },
       "minecraft:oak_stairs": {
         name: "minecraft:oak_stairs",
         states: { facing: ["north", "south", "east", "west"], half: ["top", "bottom"], waterlogged: ["true", "false"] },
         defaultProps: { facing: "north", half: "bottom", waterlogged: "false" },
+        boundingBox: "block",
       },
     };
     return map[name];
