@@ -9,7 +9,7 @@
   "maxTurns": 0,
   "totalTokens": 0,
   "errorHistogram": {
-    "This operation was aborted": 3
+    "model 401: {\"error\":{\"message\":\"Missing API key\",\"type\":\"authentication_error\",\"code\":\"invalid_api_key\"}}": 3
   },
   "perRun": [
     {
@@ -18,7 +18,7 @@
       "turns": 0,
       "tokens": 0,
       "errors": [
-        "This operation was aborted"
+        "model 401: {\"error\":{\"message\":\"Missing API key\",\"type\":\"authentication_error\",\"code\":\"invalid_api_key\"}}"
       ]
     },
     {
@@ -27,7 +27,7 @@
       "turns": 0,
       "tokens": 0,
       "errors": [
-        "This operation was aborted"
+        "model 401: {\"error\":{\"message\":\"Missing API key\",\"type\":\"authentication_error\",\"code\":\"invalid_api_key\"}}"
       ]
     },
     {
@@ -36,7 +36,7 @@
       "turns": 0,
       "tokens": 0,
       "errors": [
-        "This operation was aborted"
+        "model 401: {\"error\":{\"message\":\"Missing API key\",\"type\":\"authentication_error\",\"code\":\"invalid_api_key\"}}"
       ]
     }
   ]

@@ -27,13 +27,13 @@ const SYSTEM = readFileSync(new URL("../docs/agent-prompt.md", import.meta.url),
 const vec3 = { type: "object", properties: { x: { type: "number" }, y: { type: "number" }, z: { type: "number" } }, required: ["x", "y", "z"] } as const;
 const boxFields = { from: vec3, to: vec3 } as const;
 const boxSchema = { type: "object", properties: boxFields, required: ["from", "to"] } as const;
-const opBase = { anchor: { type: "string", description: 'anchor, "world" atau nama anchor' }, block: { anyOf: [{ type: "string" }, { type: "object", properties: { id: { type: "string" }, props: { type: "object" } }, required: ["id"] }], description: 'id penuh "minecraft:..." atau alias palette "$X"' }, onExisting: { type: "string", enum: ["only-air", "overwrite"] }, mode: { type: "string", enum: ["solid", "hollow", "outline"] } } as const;
+const opBase = { anchor: { type: "string", description: '"world" atau nama anchor' }, block: { anyOf: [{ type: "string" }, { type: "object", properties: { id: { type: "string" }, props: { type: "object" } }, required: ["id"] }], description: 'id penuh {id:"minecraft:x"} ATAU alias palette "$X" (string)' }, onExisting: { type: "string", enum: ["only-air", "overwrite"] }, mode: { type: "string", enum: ["solid", "hollow", "outline"] } } as const;
 const TOOLS = [
   {
     type: "function",
     function: {
       name: "plan",
-      description: "Dry-run: buat plan dari daftar op. TIDAK mengubah grid. Respons: planId + stats.perOp (per op: expanded/wouldChange) + warnings (op-no-effect, remove-overlap-same-plan).",
+      description: "Dry-run (TIDAK mengubah grid): planId + stats.perOp + warnings.",
       parameters: {
         type: "object",
         properties: {
@@ -64,7 +64,7 @@ const TOOLS = [
     type: "function",
     function: {
       name: "apply",
-      description: "Terapkan plan ke grid (satu-satunya alat yang mengubah grid). idempotencyKey min 8 karakter. Respons: ok/rev/changed atau error (unknown-plan → jalankan plan ulang).",
+      description: "Terapkan plan (SATU-SATUNYA yang mengubah grid). idempotencyKey min 8 char.",
       parameters: { type: "object", properties: { planId: { type: "string", pattern: "^[0-9a-f]{64}$" }, idempotencyKey: { type: "string", minLength: 8 } }, required: ["planId", "idempotencyKey"] },
     },
   },
@@ -72,7 +72,7 @@ const TOOLS = [
     type: "function",
     function: {
       name: "verify",
-      description: "Verifikasi struktur. checks: constraints/diff_whitelist/wall_continuous/door_reachable/no_floating/no_gravity_floating/symmetry. allowedRegion = whitelist (blok di luarnya = pelanggaran). checkRegion = kotak BANGUNAN untuk wall/door. constraints & symmetry berasal dari request user (orchestrator). openings = celah disengaja [{coord,height}]. Hasil pass/fail/warning/deferred.",
+      description: "Verifikasi struktur. checks: constraints/diff_whitelist/wall_continuous/door_reachable/no_floating/no_gravity_floating/symmetry. allowedRegion = whitelist; checkRegion = kotak BANGUNAN (wall/door); constraints dari request user (orchestrator); openings = celah disengaja [{coord,height}]. Hasil pass/fail/warning/inconclusive/deferred.",
       parameters: {
         type: "object",
         properties: {
@@ -92,11 +92,26 @@ const TOOLS = [
     type: "function",
     function: {
       name: "grid_slice",
-      description: "Peta teks satu lapisan (y) + legend — untuk melihat grid saat ini.",
+      description: "Peta teks lapisan y + legend — lihat grid.",
       parameters: { type: "object", properties: { y: { type: "number" } }, required: ["y"] },
     },
   },
 ];
+
+// kompaksi history: simpan system+task + 12 pesan terakhir penuh; hasil tool
+// yang LEBIH TUA di-truncate ke 150 char (role/tool_call_id dipertahankan)
+// → input per request tetap kecil, menghindari throttle payload besar gateway.
+function compactMessages(messages: any[]): any[] {
+  if (messages.length <= 14) return messages;
+  const out: any[] = messages.slice(0, 2);
+  const keep = messages.slice(-12);
+  for (const m of messages.slice(2, -12)) {
+    if (m.role === "tool") out.push({ ...m, content: String(m.content).slice(0, 150) + "…" });
+    else out.push(m);
+  }
+  out.push(...keep);
+  return out;
+}
 
 async function modelCall(messages: unknown[], tools: unknown[]): Promise<any> {
   let lastErr: Error | undefined;
@@ -107,7 +122,7 @@ async function modelCall(messages: unknown[], tools: unknown[]): Promise<any> {
       const res = await fetch(`${BASE}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", ...(KEY ? { authorization: `Bearer ${KEY}` } : {}) },
-        body: JSON.stringify({ model: MODEL, messages, tools, temperature: 0.2, stream: false, max_tokens: 4000 }),
+        body: JSON.stringify({ model: MODEL, messages, tools, temperature: 0.2, stream: false, max_tokens: 2500 }),
         signal: ac.signal,
       });
       clearTimeout(timer);
@@ -165,7 +180,7 @@ async function runOnce(t: { task: string; constraints: unknown; checkRegion: unk
 
   try {
     for (; turns < MAX_TURNS; turns++) {
-      const resp = await modelCall(messages, TOOLS);
+      const resp = await modelCall(compactMessages(messages), TOOLS);
       tokens += resp.usage?.total_tokens ?? 0;
       const msg = resp.choices[0]!.message;
       transcript.push(`\n--- turn ${turns + 1} ---`);
