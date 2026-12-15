@@ -120,7 +120,7 @@ async function modelCall(messages: unknown[], tools: unknown[]): Promise<any> {
       const res = await fetch(`${BASE}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", ...(KEY ? { authorization: `Bearer ${KEY}` } : {}) },
-        body: JSON.stringify({ model: MODEL, messages, tools, temperature: 0.2, stream: false, max_tokens: 2500 }),
+        body: JSON.stringify({ model: MODEL, messages, tools, temperature: 0.2, stream: false, max_tokens: 4000 }),
         signal: ac.signal,
       });
       clearTimeout(timer);
@@ -170,7 +170,8 @@ async function runOnce(t: { task: string; constraints: unknown; checkRegion: unk
   };
 
   const site = (t as any).site ?? { x0: 1, x1: 5, z0: 1, z1: 5 };
-  const messages: any[] = [{ role: "system", content: SYSTEM }, { role: "user", content: `${t.task}\n\n(Site: ground y=64; bangunan di dalam kotak x ${site.x0}..${site.x1}, z ${site.z0}..${site.z1}, berdiri di lantai y=64; area diizinkan x 0..8, z 0..8; semua blok di dalam area)` }];
+  const al = (t as any).allowedRegion ?? { from: { x: 0, y: 60, z: 0 }, to: { x: 8, y: 85, z: 8 } };
+  const messages: any[] = [{ role: "system", content: SYSTEM }, { role: "user", content: `${t.task}\n\n(Site: ground y=64; bangunan di dalam kotak x ${site.x0}..${site.x1}, z ${site.z0}..${site.z1}, berdiri di lantai y=64; area diizinkan x ${al.from.x}..${al.to.x}, z ${al.from.z}..${al.to.z}; semua blok di dalam area)` }];
   transcript.push(`TASK: ${t.task}`);
   let turns = 0;
   let verdict = "FAIL";

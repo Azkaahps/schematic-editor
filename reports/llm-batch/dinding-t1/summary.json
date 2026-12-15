@@ -2,29 +2,25 @@
   "model": "hb/deepseek-v4-flash:free",
   "runs": 1,
   "pass": 0,
-  "turnLimit": 1,
-  "modelStop": 0,
+  "turnLimit": 0,
+  "modelStop": 1,
   "modelError": 0,
-  "avgTurns": "8.0",
-  "maxTurns": 8,
-  "totalTokens": 76506,
+  "avgTurns": "1.0",
+  "maxTurns": 1,
+  "totalTokens": 16662,
   "errorHistogram": {
     "acc:constraints": 1,
-    "acc:wall_continuous": 1,
-    "tool:invalid-plan": 1,
-    "verify:wall_continuous": 1
+    "acc:wall_continuous": 1
   },
   "perRun": [
     {
       "run": 1,
-      "verdict": "TURN_LIMIT",
-      "turns": 8,
-      "tokens": 76506,
+      "verdict": "MODEL_STOP",
+      "turns": 1,
+      "tokens": 16662,
       "errors": [
         "acc:constraints",
-        "acc:wall_continuous",
-        "tool:invalid-plan",
-        "verify:wall_continuous"
+        "acc:wall_continuous"
       ]
     }
   ]
