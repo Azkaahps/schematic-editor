@@ -75,3 +75,46 @@ model tidak melihat); openings = deklarasi model sendiri.
 - tool:internal (3x menara) = bug server /verify tanpa Zod — SUDAH DIFIX
   (VerifyRequestSchema + 422 + tes regresi).
 - Infra: retry + backoff di lapisan model call (2 attempt, 2s/4s).
+
+# DATASET LENGKAP (final)
+## Menara (v4, harness lama): 5/10 PASS, avg 4.5 turn, ~500K token
+## Rumah (harness lama): 3/10 PASS (5 run hilang gateway stall 90s — timeout prematur), ~180K token
+## Dinding (harness final): 8/10 PASS, avg 5.2 turn, 552K token, 0 infra error
+
+## Rantai perbaikan yang mengubah dinding 0/10 → 8/10 (semua dari data transkrip)
+1. invalid-verify: model kirim constraints ke /verify (dilarang) → schema tool verify
+   TANPA constraints/symmetry (ditolak Zod; docs: "jangan kirim constraints").
+2. Site message kontradiksi: hardcode "area x0..8" vs kotak bangunan x0..20 → model
+   membangun 9 blok. Fix: area izin PER TUGAS dari allowedRegion.
+3. max_tokens 2500 → finish_reason=length (reasoning model habiskan budget) → 4000.
+4. checkRegion off-by-one: to.y = 64+minH-1 (bukan 64+minH); dinding to.x = panjang-1.
+5. checkRegion acceptance = deklarasi AGENT (model menaruh dinding di z2, acceptance
+   kunci z1 → 84 bolong palsu). Orchestrator tetap tegakkan constraints user
+   (extent grid, diff_whitelist, height/footprint) — tidak ada self-lowering.
+6. Gateway lambat 37s–5m/request → timeout 600s + retry 2x + INFRA DOWN safeguard.
+
+## Histogram error (30 run, unik per run)
+acc:constraints ~19, acc:wall_continuous ~19 (mayoritas = build in-progress turn awal,
+bukan loop), acc:door_reachable ~9, verify:wall_continuous ~6 (model self-check),
+tool:invalid-plan ~3 (sebagian pesan 'Invalid' generik — sudah diperbaiki jadi path
+Zod), tool:bad-json-args ~3, tool:internal 3 (BUG server /verify tanpa Zod — DIFIX),
+infra 8 (stall 90s — diperbaiki timeout 600s → 0 infra di batch dinding).
+
+## Parameter orchestrator (dari data, bukan tebakan)
+- Turn budget: PASS 2-7 turn (dinding/rumah), menara 2-6; TURN_LIMIT 12 masih gagal
+  untuk tugas multi-bagian terberat (tebal 2 + 2 menara + gerbang). Sarankan
+  MAX_TURNS ~14 dengan loop detection berbasis REPETISI: 3x error kind yang sama
+  beruntun (mis. acc:constraints) tanpa progress → HALT + ganti strategi, bukan
+  terus retry.
+- MODEL_STOP (menyerah setelah verify sendiri "pass"): model berhenti yakin selesai
+  padahal acceptance belum ok → ORCHESTRATOR HARUS push-back: bila model berhenti
+  tanpa tool call, jalankan acceptance sekali lagi; bila gagal, kirim hasil
+  acceptance + minta lanjut. Ini pola yang paling sering mengubah FAIL→PASS.
+- Openings & checkRegion = deklarasi AGENT (kotak bangunan + celah), orchestrator
+  menegakkan constraints user (extent grid diukur dari blok terpasang). Ini kontrak
+  final — membuka kunci dinding (posisi dinding pilihan model).
+- Pesan error Zod wajib bawa PATH (palette:'stone' tidak memenuhi $X), bukan
+  "Invalid" — model bisa memperbaiki bila tahu apa yang salah.
+- Free tier: prompt 5.8K→4.0K, schema ringkas, max_tokens 4000 (2500 = terpotong),
+  kompaksi history (hasil tool tua truncate 150 char), timeout 600s, retry 2x,
+  INFRA DOWN stop 3x berturut. Pakai subdir per batch (LLM_OUT_SUB).
