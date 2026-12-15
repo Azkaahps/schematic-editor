@@ -78,11 +78,41 @@ function findCheck(r: { checks: Array<{ name: string; result: string }> }, name:
 }
 
 describe("per-state: blocking vs walkable (Manuel #3.2)", () => {
-  it("pintu TERTUTUP memblokir BFS; pintu TERBUKA walkable", () => {
+  it("pintu KAYU tertutup = bisa dibuka pemain → tetap reachable; terbuka juga reachable", () => {
     const gClosed = kamar({ open: "false" });
-    expect(findCheck(verifyPhase(gClosed, REG, cfgKamar()), "door_reachable").result).toBe("fail");
+    expect(findCheck(verifyPhase(gClosed, REG, cfgKamar()), "door_reachable").result).toBe("pass");
     const gOpen = kamar({ open: "true" });
     expect(findCheck(verifyPhase(gOpen, REG, cfgKamar()), "door_reachable").result).toBe("pass");
+  });
+
+  it("pintu BESI tertutup → memblokir (butuh tombol/plate); terbuka → reachable", () => {
+    const gIron = kamar({ open: "false" }, "minecraft:iron_door");
+    expect(findCheck(verifyPhase(gIron, REG, cfgKamar()), "door_reachable").result).toBe("fail");
+    const gIronOpen = kamar({ open: "true" }, "minecraft:iron_door");
+    expect(findCheck(verifyPhase(gIronOpen, REG, cfgKamar()), "door_reachable").result).toBe("pass");
+  });
+
+  it("trapdoor tertutup di lantai → walkable (bisa dibuka); gate tertutup → reachable", () => {
+    // trapdoor lantai tertutup: ganti pintu kamar dengan trapdoor lantai di (0,0,3)
+    const g = new Grid({ from: { x: 0, y: 0, z: 0 }, to: { x: 6, y: 3, z: 6 } });
+    for (let y = 0; y <= 3; y++)
+      for (let x = 0; x <= 6; x++)
+        for (let z = 0; z <= 6; z++) {
+          const perimeter = x === 0 || x === 6 || z === 0 || z === 6;
+          if (!perimeter) continue;
+          if (x === 0 && z === 3 && (y === 0 || y === 1)) {
+            // trapdoor lantai (y=0) + udara di atasnya (y=1) = celah tinggi 2
+            if (y === 0) g.set({ x, y, z }, rtOf("minecraft:oak_trapdoor", { facing: "north", half: "bottom", open: "false", powered: "false", waterlogged: "false" }));
+            continue;
+          }
+          g.set({ x, y, z }, rtOf("minecraft:stone_bricks"));
+        }
+    const r = verifyPhase(g, REG, {
+      checks: ["door_reachable"],
+      allowedRegion: { from: { x: 0, y: 0, z: 0 }, to: { x: 6, y: 3, z: 6 } },
+      openings: [{ coord: { x: 0, y: 0, z: 3 }, height: 1 }],
+    });
+    expect(findCheck(r, "door_reachable").result).toBe("pass");
   });
 
   it("glass pane di dinding BUKAN celah wall_continuous (menghalangi gerak)", () => {

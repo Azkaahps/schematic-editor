@@ -264,6 +264,8 @@ export interface PlanStats {
   overlappedCells: number;
   byBlock: Record<string, number>;
   bounds: Box | null;
+  /** 5 koordinat pertama placements — untuk agent membandingkan dengan niat. */
+  sampleCoords?: Vec3[];
 }
 
 // ─────────────────────────────────────────────────────────────

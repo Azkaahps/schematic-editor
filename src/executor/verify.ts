@@ -18,7 +18,7 @@ import type { Grid } from "./grid";
  *   (bangunan bertingkat: deklarasikan lantai per fase di plan.json).
  */
 
-export const CHECK_NAMES = ["wall_continuous", "no_floating", "door_reachable", "no_gravity_floating", "symmetry", "diff_whitelist"] as const;
+export const CHECK_NAMES = ["wall_continuous", "no_floating", "door_reachable", "no_gravity_floating", "symmetry", "diff_whitelist", "constraints"] as const;
 export type CheckName = (typeof CHECK_NAMES)[number];
 
 const DEFAULT_ALLOW_FLOATING = [
@@ -50,6 +50,21 @@ export interface PhaseChecks {
   symmetry?: { x?: boolean; z?: boolean; axis?: { x?: number; z?: number } };
   /** soft check (no_floating/symmetry) ikut gating. */
   strict?: boolean;
+  /**
+   * Constraint dari REQUEST USER (ditulis orchestrator, BUKAN agent — Manuel #2):
+   * mengukur MAKSUD, bukan konsistensi dry-run. Hard check.
+   */
+  constraints?: {
+    /** tinggi minimum/maksimum build (y-extent). */
+    minHeight?: number;
+    maxHeight?: number;
+    /** footprint maksimum (semua blok build harus di dalam box). */
+    footprint?: Box;
+    /** jumlah lantai minimum (jumlah level-y berbeda yang punya blok). */
+    floors?: number;
+    /** simetri wajib per request user. */
+    symmetry?: "x" | "z" | "both";
+  };
 }
 
 export interface VerifyFinding {
@@ -134,6 +149,18 @@ function blocksMovement(reg: BlockRegistry, rt: number): boolean {
   }
   return base;
 }
+
+/**
+ * Bisa dibuka pemain TANPA alat (right-click / power):
+ * door kayu & bambu (BUKAN iron/copper), semua trapdoor, semua fence_gate.
+ * Dipakai door_reachable: pintu tertutup kayu TETAP jalan masuk.
+ */
+const isPlayerOpenable = (name: string): boolean => {
+  if (name.endsWith("_trapdoor")) return true;
+  if (name.endsWith("_fence_gate")) return true;
+  if (name.endsWith("_door")) return !/iron|copper/.test(name);
+  return false;
+};
 
 const DIR6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const;
 
@@ -295,7 +322,12 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
         const walkable = (c: Vec3): boolean => {
           const rt = grid.get(c) ?? 0;
           const rtUp = grid.get({ x: c.x, y: c.y + 1, z: c.z }) ?? 0;
-          return !blocksMovement(reg, rt) && !blocksMovement(reg, rtUp);
+          const pass = (r: number): boolean => {
+            if (!blocksMovement(reg, r)) return true;
+            const n = reg.idOf(r) ?? "";
+            return isPlayerOpenable(n); // pintu kayu tertutup/trapdoor/gate: pemain bisa buka
+          };
+          return pass(rt) && pass(rtUp);
         };
         const inRegion = (c: Vec3): boolean => c.x >= b.x0 - 1 && c.x <= b.x1 + 1 && c.y >= b.y0 && c.y <= b.y1 && c.z >= b.z0 - 1 && c.z <= b.z1 + 1;
         const queue: Vec3[] = [];
@@ -362,6 +394,48 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
       }
     }
     checks.push(findings.length ? soft(cfg, "symmetry", `${findings.length} sel asimetris`, findings) : pass("symmetry", "simetris"));
+  }
+
+  // ── constraints: MAKSUD request user (ditulis orchestrator, bukan agent) ──
+  if (cfg.checks.includes("constraints")) {
+    const c = cfg.constraints;
+    if (!c) {
+      checks.push(fail("constraints", "butuh constraints (ditulis orchestrator, bukan agent)"));
+    } else {
+      // ukur BUILD (extent blok terpasang), bukan box deklarasi grid
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      const levels = new Set<number>();
+      let n = 0;
+      for (const e of grid.entries()) {
+        x0 = Math.min(x0, e.coord.x); x1 = Math.max(x1, e.coord.x);
+        y0 = Math.min(y0, e.coord.y); y1 = Math.max(y1, e.coord.y);
+        z0 = Math.min(z0, e.coord.z); z1 = Math.max(z1, e.coord.z);
+        levels.add(e.coord.y);
+        n++;
+      }
+      const bad: string[] = [];
+      if (n === 0) bad.push("grid kosong");
+      else {
+        const height = y1 - y0 + 1;
+        if (c.minHeight !== undefined && height < c.minHeight) bad.push(`tinggi ${height} < min ${c.minHeight}`);
+        if (c.maxHeight !== undefined && height > c.maxHeight) bad.push(`tinggi ${height} > max ${c.maxHeight}`);
+        if (c.footprint) {
+          const fp = normBox(c.footprint);
+          if (x0 < fp.x0 || x1 > fp.x1 || z0 < fp.z0 || z1 > fp.z1) {
+            bad.push(`extent x${x0}..${x1}, z${z0}..${z1} di luar footprint x${fp.x0}..${fp.x1}, z${fp.z0}..${fp.z1}`);
+          }
+        }
+        if (c.floors !== undefined && levels.size < c.floors) bad.push(`lantai ${levels.size} < ${c.floors} (level-y dengan blok)`);
+        if (c.symmetry) {
+          const sym = cfg.symmetry ?? {};
+          const wantX = c.symmetry === "x" || c.symmetry === "both";
+          const wantZ = c.symmetry === "z" || c.symmetry === "both";
+          if (wantX && !sym.x) bad.push("butuh symmetry.x=true");
+          if (wantZ && !sym.z) bad.push("butuh symmetry.z=true");
+        }
+      }
+      checks.push(bad.length ? fail("constraints", bad.join("; ")) : pass("constraints", "memenuhi constraint user"));
+    }
   }
 
   return { ok: checks.every((c) => c.result !== "fail"), checks };

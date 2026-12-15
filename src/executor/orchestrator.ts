@@ -36,3 +36,17 @@ export function deriveExpect(byBlock: Record<string, number>, toleranceRatio = 0
   }
   return out;
 }
+
+/** Constraint REQUEST USER (Manuel #2): diisi orchestrator, bukan agent. */
+export interface UserConstraints {
+  minHeight?: number;
+  maxHeight?: number;
+  footprint?: { from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number } };
+  floors?: number;
+  symmetry?: "x" | "z" | "both";
+}
+
+/** Terjemahan request user → constraints hard-check. Orchestrator menulisnya ke plan.json. */
+export function deriveConstraints(user: UserConstraints): NonNullable<import("./verify").PhaseChecks["constraints"]> {
+  return { ...user };
+}

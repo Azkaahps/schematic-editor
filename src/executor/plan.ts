@@ -256,6 +256,7 @@ export function plan(req: PlanRequest, grid: GridLike, registry: BlockRegistry):
     overlappedCells,
     byBlock,
     bounds: boundsOf(placements),
+    sampleCoords: placements.slice(0, 5).map((p) => ({ x: p.coord.x, y: p.coord.y, z: p.coord.z })),
   };
 
   cache.set(planId, { planId, req, placements, touchedHash, baseRev: req.baseRev, at: Date.now() });

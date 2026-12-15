@@ -56,6 +56,16 @@ export const PhaseSchema = z.object({
     .optional(),
   /** soft check (no_floating/symmetry) ikut gating. */
   strict: z.boolean().default(false),
+  /** constraint REQUEST USER — ditulis orchestrator, bukan agent (Manuel #2). */
+  constraints: z
+    .object({
+      minHeight: z.number().int().min(1).optional(),
+      maxHeight: z.number().int().min(1).optional(),
+      footprint: BoxSchema.optional(),
+      floors: z.number().int().min(1).optional(),
+      symmetry: z.enum(["x", "z", "both"]).optional(),
+    })
+    .optional(),
 });
 
 export const PlanFileSchema = z.object({

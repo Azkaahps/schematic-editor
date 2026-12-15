@@ -274,6 +274,37 @@ describe("verify: check tak dikenal & kombinasi", () => {
   });
 });
 
+describe("verify: constraints (Manuel #2 — maksud user, bukan konsistensi)", () => {
+  it("tinggi di bawah minHeight → hard fail", () => {
+    const g = grid([[5, 1, 5, SB], [5, 0, 5, ST]]); // tinggi 2
+    const r = verifyPhase(g, REG, { checks: ["constraints"], constraints: { minHeight: 5 } });
+    expect(findCheck(r, "constraints").result).toBe("fail");
+    expect(r.ok).toBe(false);
+  });
+
+  it("footprint terlampaui → hard fail; floors & symmetry wajib → fail bila tak terpenuhi", () => {
+    const g = grid([[9, 0, 9, SB]]);
+    const outFootprint = verifyPhase(g, REG, { checks: ["constraints"], constraints: { footprint: { from: { x: 0, y: 0, z: 0 }, to: { x: 5, y: 5, z: 5 } } } });
+    expect(findCheck(outFootprint, "constraints").result).toBe("fail");
+    const kurangLantai = verifyPhase(g, REG, { checks: ["constraints"], constraints: { floors: 3 } });
+    expect(findCheck(kurangLantai, "constraints").result).toBe("fail");
+    const butuhSimetri = verifyPhase(g, REG, { checks: ["constraints"], constraints: { symmetry: "x" } });
+    expect(findCheck(butuhSimetri, "constraints").result).toBe("fail");
+  });
+
+  it("memenuhi semua → pass; tanpa constraints → fail (orchestrator wajib isi)", () => {
+    const g = grid([[5, 0, 5, ST], [5, 1, 5, SB]]);
+    const ok = verifyPhase(g, REG, {
+      checks: ["constraints"],
+      constraints: { minHeight: 1, maxHeight: 2, floors: 2, symmetry: "x" },
+      symmetry: { x: true },
+    });
+    expect(findCheck(ok, "constraints").result).toBe("pass");
+    const tanpa = verifyPhase(g, REG, { checks: ["constraints"] });
+    expect(findCheck(tanpa, "constraints").result).toBe("fail");
+  });
+});
+
 describe("PhaseChecks shape", () => {
   it("expect dengan rentang terbalik → ditolak di konstruksi", () => {
     const g = grid([[1, 1, 1, SB]]);
