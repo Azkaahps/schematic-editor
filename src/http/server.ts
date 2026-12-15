@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { BlockRegistry, PlanRequest } from "../executor/types";
-import { PlanRequestSchema, ApplyRequestSchema } from "../executor/types";
+import { PlanRequestSchema, ApplyRequestSchema, VerifyRequestSchema } from "../executor/types";
 import { plan } from "../executor/plan";
 import { apply } from "../executor/apply";
 import { verifyPhase, type PhaseChecks } from "../executor/verify";
@@ -199,7 +199,13 @@ export function createHttpHandler(opts: ServerOptions): (req: IncomingMessage, r
 
       // ── POST /verify (read-only) ──
       if (method === "POST" && path === "/verify") {
-        const cfg = JSON.parse(await readBody(req)) as PhaseChecks;
+        let cfg: import("../executor/verify").PhaseChecks;
+        try {
+          cfg = VerifyRequestSchema.parse(JSON.parse(await readBody(req))) as unknown as import("../executor/verify").PhaseChecks;
+        } catch (e) {
+          json(res, 422, { ok: false, error: { kind: "invalid-verify", message: (e as Error).message.slice(0, 160), fix: "perbaiki payload verify sesuai schema (checks wajib; footprint butuh from/to)" } });
+          return;
+        }
         const r = verifyPhase(session.grid, session.registry, cfg);
         json(res, 200, { ok: r.ok, checks: r.checks });
         return;

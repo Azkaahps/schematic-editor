@@ -160,6 +160,15 @@ describe("HTTP tipis (langkah 6): kontrak tool agent", () => {
     expect(Array.isArray(json.checks)).toBe(true);
   });
 
+  it("/verify: payload malformed (footprint tanpa from/to) → 422 invalid-verify, BUKAN internal crash (temuan batch LLM)", async () => {
+    const { status, json } = await call("POST", "/verify", {
+      checks: ["constraints"],
+      constraints: { minHeight: 12, footprint: { from: { x: 0 } } },
+    });
+    expect(status).toBe(422);
+    expect(json.error.kind).toBe("invalid-verify");
+  });
+
   it("persist: oplog ditulis executor (fsync) — replay selamat restart", async () => {
     expect(existsSync(join(dataDir, "oplog.jsonl"))).toBe(true);
     const lines = readFileSync(join(dataDir, "oplog.jsonl"), "utf8").trim().split("\n");

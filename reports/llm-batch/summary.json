@@ -1,102 +1,128 @@
 {
   "model": "hb/deepseek-v4-flash:free",
   "runs": 10,
-  "pass": 1,
-  "turnLimit": 0,
-  "modelStop": 5,
-  "avgTurns": "2.9",
-  "maxTurns": 7,
-  "totalTokens": 375170,
+  "pass": 5,
+  "turnLimit": 2,
+  "modelStop": 2,
+  "modelError": 1,
+  "avgTurns": "4.5",
+  "maxTurns": 8,
+  "totalTokens": 499335,
   "errorHistogram": {
-    "verify:wall_continuous": 1,
-    "verify:constraints": 2,
-    "fetch failed": 2,
-    "Unterminated string in JSON at position 428 (line 1 column 429)": 1,
-    "Unexpected end of JSON input": 1
+    "acc:constraints": 9,
+    "acc:wall_continuous": 9,
+    "This operation was aborted": 1,
+    "acc:door_reachable": 2,
+    "tool:bad-json-args": 2,
+    "tool:internal": 3,
+    "verify:constraints": 1
   },
   "perRun": [
     {
       "run": 1,
       "verdict": "MODEL_STOP",
-      "turns": 7,
-      "tokens": 100165,
+      "turns": 6,
+      "tokens": 53432,
       "errors": [
-        "verify:wall_continuous"
+        "acc:constraints",
+        "acc:wall_continuous"
       ]
     },
     {
       "run": 2,
-      "verdict": "PASS",
-      "turns": 3,
-      "tokens": 47046,
-      "errors": []
+      "verdict": "MODEL_ERROR",
+      "turns": 0,
+      "tokens": 0,
+      "errors": [
+        "This operation was aborted"
+      ]
     },
     {
       "run": 3,
-      "verdict": "MODEL_STOP",
-      "turns": 5,
-      "tokens": 56693,
+      "verdict": "PASS",
+      "turns": 3,
+      "tokens": 35855,
       "errors": [
-        "verify:constraints"
+        "acc:constraints",
+        "acc:wall_continuous",
+        "acc:door_reachable"
       ]
     },
     {
       "run": 4,
-      "verdict": "MODEL_ERROR",
-      "turns": 0,
-      "tokens": 0,
+      "verdict": "PASS",
+      "turns": 3,
+      "tokens": 32144,
       "errors": [
-        "fetch failed"
+        "acc:constraints",
+        "acc:wall_continuous"
       ]
     },
     {
       "run": 5,
-      "verdict": "MODEL_STOP",
-      "turns": 5,
-      "tokens": 67335,
-      "errors": []
+      "verdict": "PASS",
+      "turns": 2,
+      "tokens": 33593,
+      "errors": [
+        "acc:constraints",
+        "acc:wall_continuous"
+      ]
     },
     {
       "run": 6,
-      "verdict": "MODEL_ERROR",
-      "turns": 0,
-      "tokens": 0,
+      "verdict": "PASS",
+      "turns": 3,
+      "tokens": 38366,
       "errors": [
-        "Unterminated string in JSON at position 428 (line 1 column 429)"
+        "acc:constraints",
+        "acc:wall_continuous"
       ]
     },
     {
       "run": 7,
-      "verdict": "MODEL_ERROR",
-      "turns": 0,
-      "tokens": 0,
+      "verdict": "PASS",
+      "turns": 6,
+      "tokens": 68602,
       "errors": [
-        "Unexpected end of JSON input"
+        "acc:constraints",
+        "acc:wall_continuous",
+        "tool:bad-json-args",
+        "acc:door_reachable",
+        "tool:internal"
       ]
     },
     {
       "run": 8,
       "verdict": "MODEL_STOP",
-      "turns": 5,
-      "tokens": 52595,
+      "turns": 6,
+      "tokens": 71678,
       "errors": [
+        "acc:constraints",
+        "acc:wall_continuous",
+        "tool:internal",
         "verify:constraints"
       ]
     },
     {
       "run": 9,
-      "verdict": "MODEL_STOP",
-      "turns": 4,
-      "tokens": 51336,
-      "errors": []
+      "verdict": "TURN_LIMIT",
+      "turns": 8,
+      "tokens": 95842,
+      "errors": [
+        "acc:constraints",
+        "acc:wall_continuous",
+        "tool:internal"
+      ]
     },
     {
       "run": 10,
-      "verdict": "MODEL_ERROR",
-      "turns": 0,
-      "tokens": 0,
+      "verdict": "TURN_LIMIT",
+      "turns": 8,
+      "tokens": 69823,
       "errors": [
-        "fetch failed"
+        "acc:constraints",
+        "acc:wall_continuous",
+        "tool:bad-json-args"
       ]
     }
   ]

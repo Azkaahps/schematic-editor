@@ -200,7 +200,7 @@ async function runOnce(t: { task: string; constraints: unknown; checkRegion: unk
             if (r.ok === false && r.error) errors.push(`tool:${r.error.kind}`);
             if (r.checks) for (const c of r.checks as Array<{ name: string; result: string }>) if (c.result === "fail" || c.result === "deferred") errors.push(`verify:${c.name}`);
           }
-          transcript.push(`  → ${fn} ${JSON.stringify(args).slice(0, 200)}`);
+          transcript.push(`  → ${fn} ${fn === "verify" ? JSON.stringify(args).slice(0, 2000) : JSON.stringify(args).slice(0, 200)}`);
           transcript.push(`  ← ${JSON.stringify(result).slice(0, 800)}`);
           messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify(result) });
         }

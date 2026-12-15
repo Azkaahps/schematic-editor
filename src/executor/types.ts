@@ -163,6 +163,31 @@ export const ApplyRequestSchema = z.strictObject({
 });
 export type ApplyRequest = z.infer<typeof ApplyRequestSchema>;
 
+// ── VerifyRequest: schema = kontrak agent (review #6: /verify tanpa Zod = crash
+//    internal pada payload malformed — footprint tanpa from/to, openings tanpa coord).
+export const OpeningSchema = z.strictObject({ coord: Vec3Schema, height: z.number().int().min(1).max(3).optional() });
+export const ConstraintsSchema = z.strictObject({
+  minHeight: z.number().int().min(1).optional(),
+  maxHeight: z.number().int().min(1).optional(),
+  footprint: BoxSchema.optional(),
+  floors: z.number().int().min(1).optional(),
+  symmetry: z.enum(["x", "z", "both"]).optional(),
+});
+export const SymmetrySchema = z.strictObject({ x: z.boolean().optional(), z: z.boolean().optional(), axis: z.strictObject({ x: z.number().int().optional(), z: z.number().int().optional() }).optional() });
+export const VerifyRequestSchema = z.strictObject({
+  checks: z.array(z.enum(["wall_continuous", "no_floating", "door_reachable", "no_gravity_floating", "symmetry", "diff_whitelist", "constraints"])).min(1),
+  allowedRegion: BoxSchema.optional(),
+  checkRegion: BoxSchema.optional(),
+  exemptRegions: z.array(BoxSchema).optional(),
+  expect: z.record(z.string(), z.tuple([z.number().int(), z.number().int()])).optional(),
+  allowFloating: z.array(z.string()).optional(),
+  openings: z.array(OpeningSchema).optional(),
+  symmetry: SymmetrySchema.optional(),
+  strict: z.boolean().optional(),
+  constraints: ConstraintsSchema.optional(),
+});
+export type VerifyRequest = z.infer<typeof VerifyRequestSchema>;
+
 // ─────────────────────────────────────────────────────────────
 // Error terstruktur (SPEC §5.6) — kontrak untuk agent
 // ─────────────────────────────────────────────────────────────
