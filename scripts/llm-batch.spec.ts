@@ -17,6 +17,7 @@ const KEY = env("LLM_API_KEY", "");
 const MODEL = env("LLM_MODEL", "hb/deepseek-v4-flash:free");
 const MAX_TURNS = Number(env("LLM_MAX_TURNS", "8"));
 const OUT_DIR = env("LLM_OUT_DIR", "reports/llm-batch");
+const OUT_SUB = env("LLM_OUT_SUB", ""); // subdir per batch (menara/rumah/dinding) supaya transkrip tidak tertimpa
 const TASK_FILE = env("LLM_TASK_FILE", "reports/llm-batch/tasks-menara.jsonl");
 const REAL = new URL("../src/executor/registry.json", import.meta.url).pathname;
 
@@ -226,7 +227,8 @@ async function runOnce(t: { task: string; constraints: unknown; checkRegion: unk
 }
 
 it("llm batch (menara)", { timeout: 3600000 }, async () => {
-  mkdirSync(OUT_DIR, { recursive: true });
+  const OUT = OUT_SUB ? join(OUT_DIR, OUT_SUB) : OUT_DIR;
+  mkdirSync(OUT, { recursive: true });
   if (!existsSync(TASK_FILE)) throw new Error(`task file tidak ada: ${TASK_FILE}`);
   const tasks = readFileSync(TASK_FILE, "utf8").split("\n").filter((l) => l.trim().length > 0 && !l.trim().startsWith("#")).map((l) => JSON.parse(l));
   const results: any[] = [];
@@ -246,7 +248,7 @@ it("llm batch (menara)", { timeout: 3600000 }, async () => {
         break;
       }
     } else infraDown = 0;
-    writeFileSync(join(OUT_DIR, `run-${String(i + 1).padStart(2, "0")}.jsonl`), r.transcript.join("\n"));
+    writeFileSync(join(OUT, `run-${String(i + 1).padStart(2, "0")}.jsonl`), r.transcript.join("\n"));
     results.push(r);
     console.log(`run ${String(i + 1).padStart(2, "0")} | ${r.verdict.padEnd(10)} | turns=${r.turns} | tokens=${r.tokens} | errors=${r.errors.slice(0, 6).join(",") || "-"}`);
   }
@@ -266,7 +268,7 @@ it("llm batch (menara)", { timeout: 3600000 }, async () => {
     errorHistogram: hist,
     perRun: results.map((r) => ({ run: r.idx, verdict: r.verdict, turns: r.turns, tokens: r.tokens, errors: [...new Set(r.errors)] })),
   };
-  writeFileSync(join(OUT_DIR, "summary.json"), JSON.stringify(summary, null, 2));
+  writeFileSync(join(OUT, "summary.json"), JSON.stringify(summary, null, 2));
   console.log("\n=== RINGKASAN ===");
   console.log(JSON.stringify(summary, null, 2));
   // laporan data — sukses batch = data terkumpul, bukan semua run pass

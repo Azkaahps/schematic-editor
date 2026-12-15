@@ -42,3 +42,36 @@ model tidak melihat); openings = deklarasi model sendiri.
   terlihat: orchestrator harus memberikan progress feedback eksplisit
   (acc checks terakhir) supaya model tahu perbaikannya efektif.
 - Gateway: 1/10 run gagal infrastruktur (fetch stall) → retry sudah ditambah.
+
+# Batch RUMAH + DINDING + temuan infrastruktur
+## Rumah (10 run, model sama)
+- PASS 3 (run 02, 04, 09; 2-4 turn), TURN_LIMIT 1 (run 01 macet constraints/wall),
+  5 MODEL_ERROR (gateway stall 90s mulai terlihat), run 10 tak selesai (test timeout 1h).
+- Pola sama: run macet mengulang acc:constraints + acc:wall_continuous di tiap turn
+  (sinyal loop kuat); run PASS memperbaiki dalam 1-3 iterasi.
+
+## Dinding (2 percobaan, keduanya INFRA DOWN)
+- Percobaan 1 (timeout 90s): 3/3 abort.
+- Percobaan 2 (timeout 240s): 3/3 abort.
+- Diagnosa: request kecil (probe, tool-call konteks singkat) = 2 detik;
+  SATU request batch-asli (system prompt + 4 tools + task, ~12K token) = hang >240s.
+  Kesimpulan: gateway free tier men-throttle PAYLOAD BESAR setelah ~700K token
+  terpakai hari ini (menara 500K + rumah ~180K). Bukan bug harness; bukan tools.
+
+## Pelajaran harness
+- OUT_DIR perlu subdir per batch (LLM_OUT_SUB=menara/rumah/dinding) — batch rumah
+  MENIMPA transkrip menara v4 (run-01..10.jsonl). Angka menara aman di CATATAN +
+  output konsol, tapi transkrip asli hilang. Sudah diperbaiki.
+- 90s timeout terlalu agresif untuk tool-call konteks panjang (menyala saat
+  gateway melambat, bukan mati) → 240s.
+- INFRA DOWN safeguard: berhenti setelah 3 MODEL_ERROR berturut (hemat waktu).
+
+## Data untuk parameter orchestrator (menara + rumah, 20 run)
+- PASS 8/20; rata-rata 2-6 turn untuk lulus; run macet mengulang error SAMA
+  (constraints+wall_continuous) hingga TURN_LIMIT/MODEL_STOP → loop detection
+  berbasis REPETISI lebih kuat daripada hitungan fix.
+- MODEL_STOP (menyerah) muncul setelah kegagalan berulang tanpa progres terlihat
+  → orchestrator harus kasih feedback progres eksplisit (acc checks terakhir).
+- tool:internal (3x menara) = bug server /verify tanpa Zod — SUDAH DIFIX
+  (VerifyRequestSchema + 422 + tes regresi).
+- Infra: retry + backoff di lapisan model call (2 attempt, 2s/4s).
