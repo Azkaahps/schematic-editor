@@ -102,7 +102,7 @@ async function modelCall(messages: unknown[], tools: unknown[]): Promise<any> {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), 90000);
+      const timer = setTimeout(() => ac.abort(), 240000); // tool-call konteks panjang bisa >90s upstream
       const res = await fetch(`${BASE}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", ...(KEY ? { authorization: `Bearer ${KEY}` } : {}) },
@@ -252,7 +252,7 @@ it("llm batch (menara)", { timeout: 3600000 }, async () => {
   }
   // histogram otomatis (jenis unik per run — bukan hitungan per turn)
   const hist: Record<string, number> = {};
-  for (const r of results) for (const e of new Set(r.errors)) hist[e] = (hist[e] ?? 0) + 1;
+  for (const r of results) for (const e of new Set<string>(r.errors)) hist[e] = (hist[e] ?? 0) + 1;
   const summary = {
     model: MODEL,
     runs: results.length,

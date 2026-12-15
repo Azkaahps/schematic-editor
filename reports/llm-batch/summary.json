@@ -1,31 +1,24 @@
 {
   "model": "hb/deepseek-v4-flash:free",
-  "runs": 10,
-  "pass": 5,
-  "turnLimit": 2,
-  "modelStop": 2,
-  "modelError": 1,
-  "avgTurns": "4.5",
-  "maxTurns": 8,
-  "totalTokens": 499335,
+  "runs": 3,
+  "pass": 0,
+  "turnLimit": 0,
+  "modelStop": 0,
+  "modelError": 3,
+  "avgTurns": "0.0",
+  "maxTurns": 0,
+  "totalTokens": 0,
   "errorHistogram": {
-    "acc:constraints": 9,
-    "acc:wall_continuous": 9,
-    "This operation was aborted": 1,
-    "acc:door_reachable": 2,
-    "tool:bad-json-args": 2,
-    "tool:internal": 3,
-    "verify:constraints": 1
+    "This operation was aborted": 3
   },
   "perRun": [
     {
       "run": 1,
-      "verdict": "MODEL_STOP",
-      "turns": 6,
-      "tokens": 53432,
+      "verdict": "MODEL_ERROR",
+      "turns": 0,
+      "tokens": 0,
       "errors": [
-        "acc:constraints",
-        "acc:wall_continuous"
+        "This operation was aborted"
       ]
     },
     {
@@ -39,90 +32,11 @@
     },
     {
       "run": 3,
-      "verdict": "PASS",
-      "turns": 3,
-      "tokens": 35855,
+      "verdict": "MODEL_ERROR",
+      "turns": 0,
+      "tokens": 0,
       "errors": [
-        "acc:constraints",
-        "acc:wall_continuous",
-        "acc:door_reachable"
-      ]
-    },
-    {
-      "run": 4,
-      "verdict": "PASS",
-      "turns": 3,
-      "tokens": 32144,
-      "errors": [
-        "acc:constraints",
-        "acc:wall_continuous"
-      ]
-    },
-    {
-      "run": 5,
-      "verdict": "PASS",
-      "turns": 2,
-      "tokens": 33593,
-      "errors": [
-        "acc:constraints",
-        "acc:wall_continuous"
-      ]
-    },
-    {
-      "run": 6,
-      "verdict": "PASS",
-      "turns": 3,
-      "tokens": 38366,
-      "errors": [
-        "acc:constraints",
-        "acc:wall_continuous"
-      ]
-    },
-    {
-      "run": 7,
-      "verdict": "PASS",
-      "turns": 6,
-      "tokens": 68602,
-      "errors": [
-        "acc:constraints",
-        "acc:wall_continuous",
-        "tool:bad-json-args",
-        "acc:door_reachable",
-        "tool:internal"
-      ]
-    },
-    {
-      "run": 8,
-      "verdict": "MODEL_STOP",
-      "turns": 6,
-      "tokens": 71678,
-      "errors": [
-        "acc:constraints",
-        "acc:wall_continuous",
-        "tool:internal",
-        "verify:constraints"
-      ]
-    },
-    {
-      "run": 9,
-      "verdict": "TURN_LIMIT",
-      "turns": 8,
-      "tokens": 95842,
-      "errors": [
-        "acc:constraints",
-        "acc:wall_continuous",
-        "tool:internal"
-      ]
-    },
-    {
-      "run": 10,
-      "verdict": "TURN_LIMIT",
-      "turns": 8,
-      "tokens": 69823,
-      "errors": [
-        "acc:constraints",
-        "acc:wall_continuous",
-        "tool:bad-json-args"
+        "This operation was aborted"
       ]
     }
   ]
