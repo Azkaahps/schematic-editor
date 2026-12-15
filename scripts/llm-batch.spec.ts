@@ -99,7 +99,7 @@ const TOOLS = [
 
 async function modelCall(messages: unknown[], tools: unknown[]): Promise<any> {
   let lastErr: Error | undefined;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const ac = new AbortController();
       const timer = setTimeout(() => ac.abort(), 90000);
@@ -114,7 +114,7 @@ async function modelCall(messages: unknown[], tools: unknown[]): Promise<any> {
       return res.json();
     } catch (e) {
       lastErr = e as Error;
-      await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
+      await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
     }
   }
   throw lastErr ?? new Error("model call gagal");
@@ -230,6 +230,7 @@ it("llm batch (menara)", { timeout: 3600000 }, async () => {
   if (!existsSync(TASK_FILE)) throw new Error(`task file tidak ada: ${TASK_FILE}`);
   const tasks = readFileSync(TASK_FILE, "utf8").split("\n").filter((l) => l.trim().length > 0 && !l.trim().startsWith("#")).map((l) => JSON.parse(l));
   const results: any[] = [];
+  let infraDown = 0;
   for (let i = 0; i < tasks.length; i++) {
     let r: any;
     try {
@@ -237,6 +238,14 @@ it("llm batch (menara)", { timeout: 3600000 }, async () => {
     } catch (e) {
       r = { idx: i + 1, verdict: "MODEL_ERROR", turns: 0, errors: [(e as Error).message.slice(0, 200)], tokens: 0, task: (tasks[i] as any).task, transcript: [`ERROR: ${(e as Error).message}`] };
     }
+    if (r.verdict === "MODEL_ERROR") {
+      infraDown++;
+      if (infraDown >= 3) {
+        console.log(`INFRA DOWN: ${infraDown} run MODEL_ERROR berturut — batch dihentikan; coba lagi nanti`);
+        results.push(r);
+        break;
+      }
+    } else infraDown = 0;
     writeFileSync(join(OUT_DIR, `run-${String(i + 1).padStart(2, "0")}.jsonl`), r.transcript.join("\n"));
     results.push(r);
     console.log(`run ${String(i + 1).padStart(2, "0")} | ${r.verdict.padEnd(10)} | turns=${r.turns} | tokens=${r.tokens} | errors=${r.errors.slice(0, 6).join(",") || "-"}`);
