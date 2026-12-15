@@ -208,10 +208,14 @@ export interface BlockDef {
   /** daftar state eksplisit {id, props} dari laporan Paper — decode TRUTH server (tanpa radix). */
   statesList?: Array<{ id: number; props: Record<string, string> }>;
   defaultProps: Record<string, string>;
-  /** boundingBox "block" = full cube (penyangga/blocking); "empty" = non-blok. */
+  /** boundingBox "block" = deklarasi vanilla (karpet/slab/stairs ikut "block"); "empty" = non-blok. */
   boundingBox: "empty" | "block";
-  /** full cube SEJATI dari collision shapes (karpet/slab/stairs "block" tapi BUKAN full). */
-  fullCube?: boolean;
+  /** full cube SEJATI per blok (semua state) dari collision shapes — WAJIB ada. */
+  fullCube: boolean;
+  /** per-state full cube, sejajar statesList (urutan id server) — slab double true, bottom false. */
+  fullCubeStates?: boolean[];
+  /** per-state "menghalangi gerak" (AABB top > 0.6; pagar/pane/wall = true, karpet/slab bawah = false), sejajar statesList. */
+  blocksMovementStates?: boolean[];
 }
 
 export interface BlockRegistry {

@@ -16,15 +16,53 @@ const shapes = JSON.parse(readFileSync(`${mcdataDir}/blockCollisionShapes.json`,
 const boundingBoxOf = new Map();
 const fullCubeOf = new Map();
 for (const b of mcdataBlocks) boundingBoxOf.set("minecraft:" + b.name, b.boundingBox === "block" ? "block" : "empty");
-// fullCube = semua collision shape blok == AABB [0,0,0,1,1,1] (boundingBox "block"
-// TIDAK cukup: karpet/slab/stairs/door juga "block" tapi bukan kubus penuh)
+// fullCube per STATE (review Manuel #3.1): slab[type=double] full padahal bottom tidak,
+// snow 8 layer penuh, dst. Urutan array collision = mixed-radix mcdata (prop terakhir LSB,
+// sama dengan konvensi decode prismarine yang sudah diverifikasi).
+const fullCubeStatesOf = new Map(); // name → boolean[] per state
+const blockMovementStatesOf = new Map(); // name → boolean[] per state
+const mcdataStateDecl = new Map(); // name → states declaration (untuk mapping Paper state → index)
+for (const b of mcdataBlocks) mcdataStateDecl.set("minecraft:" + b.name, b.states);
+const STEP_UP = 0.6; // tinggi langkah pemain MC: blok dengan top <= 0.6 bisa dilewati
+const isFullShape = (shape) => shape && shape.length === 1 && shape[0][0] === 0 && shape[0][1] === 0 && shape[0][2] === 0 && shape[0][3] === 1 && shape[0][4] === 1 && shape[0][5] === 1;
 for (const [name, sidRaw] of Object.entries(shapes.blocks)) {
   const ids = Array.isArray(sidRaw) ? sidRaw : [sidRaw];
-  const all = ids.every((id) => {
-    const shape = shapes.shapes[String(id)];
-    return shape && shape.length === 1 && shape[0][0] === 0 && shape[0][1] === 0 && shape[0][2] === 0 && shape[0][3] === 1 && shape[0][4] === 1 && shape[0][5] === 1;
-  });
-  fullCubeOf.set("minecraft:" + name, all);
+  fullCubeOf.set("minecraft:" + name, ids.every((id) => isFullShape(shapes.shapes[String(id)])));
+  fullCubeStatesOf.set(
+    "minecraft:" + name,
+    ids.map((id) => isFullShape(shapes.shapes[String(id)])),
+  );
+  blockMovementStatesOf.set(
+    "minecraft:" + name,
+    ids.map((id) => {
+      const shape = shapes.shapes[String(id)];
+      return shape ? shape.some((a) => a[4] > STEP_UP) : false; // top AABB > 0.6 → menghalangi gerak
+    }),
+  );
+}
+// mapping props Paper → index mixed-radix mcdata (prop terakhir = LSB; weight dihitung mundur)
+function stateIndexFromProps(props, decl) {
+  const weights = [];
+  let w = 1;
+  for (let i = decl.length - 1; i >= 0; i--) {
+    weights[i] = w;
+    w *= decl[i].num_values ?? 1;
+  }
+  let idx = 0;
+  for (let i = 0; i < decl.length; i++) {
+    const v = props[decl[i].name];
+    if (v === undefined) return -1;
+    // nilai props dari laporan Paper adalah STRING — cari posisi enum via values[],
+    // atau inferensi untuk bool/int (mcdata bool TIDAK punya values)
+    const values = decl[i].values;
+    let pos;
+    if (values) pos = values.indexOf(String(v));
+    else if (decl[i].type === "bool") pos = v === "true" ? 1 : 0;
+    else pos = Number(v);
+    if (!Number.isFinite(pos) || pos < 0) return -1;
+    idx += pos * weights[i];
+  }
+  return idx;
 }
 
 const blocks = [];
@@ -39,6 +77,34 @@ for (const [name, entry] of Object.entries(reports)) {
   const properties = entry.properties ?? {}; // urutan kunci = urutan radix (terakhir = LSB)
   const states = {};
   for (const [k, v] of Object.entries(properties)) states[k] = [...v];
+  // per-state predicates dari collision mcdata (via mapping props → index mixed-radix)
+  const decl = mcdataStateDecl.get(name) ?? null;
+  let fullCubeStates;
+  let blocksMovementStates;
+  if (decl) {
+    const fc = fullCubeStatesOf.get(name);
+    const bm = blockMovementStatesOf.get(name);
+    if (fc && bm) {
+      const total = decl.reduce((acc, s) => acc * (s.num_values ?? 1), 1);
+      if (fc.length === total && bm.length === total) {
+        // indeks per state Paper (urutan id) — state id server vs indeks mcdata bisa
+        // beda urutan, jadi petakan LEWAT props, bukan posisi.
+        const byProps = new Map();
+        for (const s of statesList) {
+          const idx = stateIndexFromProps(s.props, decl);
+          if (idx >= 0) byProps.set(idx, { fullCube: fc[idx], blocksMovement: bm[idx] });
+        }
+        fullCubeStates = statesList.map((s) => {
+          const hit = byProps.get(stateIndexFromProps(s.props, decl));
+          return hit ? hit.fullCube : false;
+        });
+        blocksMovementStates = statesList.map((s) => {
+          const hit = byProps.get(stateIndexFromProps(s.props, decl));
+          return hit ? hit.blocksMovement : false;
+        });
+      }
+    }
+  }
   blocks.push({
     name,
     runtimeId: def.id,
@@ -50,7 +116,9 @@ for (const [name, entry] of Object.entries(reports)) {
     defaultProps: def.props,
     boundingBox: boundingBoxOf.get(name) ?? "block",
     fullCube: fullCubeOf.get(name) ?? boundingBoxOf.get(name) === "block",
-    });
+    ...(fullCubeStates ? { fullCubeStates } : {}),
+    ...(blocksMovementStates ? { blocksMovementStates } : {}),
+  });
 }
 
 const bundle = { version: "26.2-paper", blocks };

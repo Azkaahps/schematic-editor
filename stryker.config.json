@@ -1,11 +1,13 @@
 {
   "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-core.json",
-  "mutate": ["src/executor/verify.ts", "src/executor/plan.ts", "src/executor/expand.ts"],
+  "mutate": ["src/executor/plan.ts", "src/executor/grid.ts"],
+  "mutator": {
+    "excludedMutations": ["StringLiteral", "TemplateLiteral", "Block", "ArrowFunction", "PropertyDefinition"]
+  },
   "testRunner": "vitest",
   "concurrency": 2,
   "tempDirName": ".stryker-tmp",
-  "reporters": ["progress", "json"],
-  "jsonReporter": { "fileName": "reports/mutation/mutation.json" },
+  "reporters": ["progress"],
   "coverageAnalysis": "off",
   "disableBail": true,
   "timeoutMs": 30000

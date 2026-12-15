@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { classify, phaseOutcome } from "../../src/executor/orchestrator";
+import { classify, phaseOutcome, deriveExpect } from "../../src/executor/orchestrator";
 import type { VerifyResult } from "../../src/executor/verify";
 
 const R = (results: Array<"pass" | "fail" | "warning" | "inconclusive">): VerifyResult => ({
@@ -32,5 +32,20 @@ describe("orchestrator: tri-state (Manuel #2)", () => {
     expect(phaseOutcome("fail", 1)).toBe("fix");
     expect(phaseOutcome("fail", 2)).toBe("fix");
     expect(phaseOutcome("fail", 3)).toBe("halt");
+  });
+});
+
+describe("orchestrator: deriveExpect (Manuel #3)", () => {
+  it("expect diturunkan dari byBlock dry-run + toleransi — agent tidak menulis angka sendiri", () => {
+    const e = deriveExpect({ "minecraft:stone_bricks": 400, "minecraft:oak_log": 10 });
+    expect(e["minecraft:stone_bricks"]).toEqual([380, 420]); // 5% dari 400 = 20
+    expect(e["minecraft:oak_log"]).toEqual([9, 11]); // 5% dari 10 = 0.5 → floor 0 → min 1
+  });
+
+  it("toleransi minimum 1 untuk jumlah kecil; hasil selalu non-negatif", () => {
+    const e = deriveExpect({ "minecraft:torch": 2 }, 0.1);
+    expect(e["minecraft:torch"]).toEqual([1, 3]);
+    const zero = deriveExpect({ "minecraft:air": 0 });
+    expect(zero["minecraft:air"]).toEqual([0, 1]);
   });
 });

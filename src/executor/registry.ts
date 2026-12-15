@@ -18,6 +18,9 @@ export interface RegistryBundle {
     statesList?: Array<{ id: number; props: Record<string, string> }>;
     defaultProps: Record<string, string>;
     boundingBox: "empty" | "block";
+    fullCube: boolean;
+    fullCubeStates?: boolean[];
+    blocksMovementStates?: boolean[];
   }>;
 }
 
@@ -92,6 +95,9 @@ export function createRegistry(bundle: RegistryBundle): BlockRegistry {
       ...(blk.statesList ? { statesList: blk.statesList.map((s) => ({ id: s.id, props: { ...s.props } })) } : {}),
       defaultProps: { ...blk.defaultProps },
       boundingBox: blk.boundingBox,
+      fullCube: blk.fullCube,
+      ...(blk.fullCubeStates ? { fullCubeStates: [...blk.fullCubeStates] } : {}),
+      ...(blk.blocksMovementStates ? { blocksMovementStates: [...blk.blocksMovementStates] } : {}),
     });
   }
 
@@ -123,6 +129,12 @@ export function createRegistry(bundle: RegistryBundle): BlockRegistry {
       .sort((a, b) => a.n.localeCompare(b.n)),
   );
   const sourceHash = xxhash64(new TextEncoder().encode(canonical));
+  // fullCube WAJIB per blok (review Manuel #6) — registry korup ditolak saat load
+  for (const b of bundle.blocks) {
+    if (typeof b.fullCube !== "boolean") {
+      throw new Error(`registry korup: blok '${b.name}' tanpa fullCube (ada data collision?)`);
+    }
+  }
   return {
     version: bundle.version,
     sourceHash,

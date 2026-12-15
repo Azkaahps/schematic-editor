@@ -22,3 +22,17 @@ export function phaseOutcome(verdict: Verdict, fixesUsed: number): PhaseStep {
   if (verdict === "inconclusive") return "halt"; // eskalasi, bukan next/fix
   return fixesUsed < LIMITS.FIX_PER_FASE ? "fix" : "halt";
 }
+
+/**
+ * deriveExpect (Manuel #3): orchestrator MENURUNKAN expect dari hasil dry-run
+ * plan yang disetujui (jumlah per blok + toleransi), bukan menulis angka sendiri.
+ * Agent hanya mengonfirmasi. Toleransi default diambil relatif terhadap jumlah.
+ */
+export function deriveExpect(byBlock: Record<string, number>, toleranceRatio = 0.05): Record<string, [number, number]> {
+  const out: Record<string, [number, number]> = {};
+  for (const [name, n] of Object.entries(byBlock)) {
+    const tol = Math.max(1, Math.floor(n * toleranceRatio));
+    out[name] = [Math.max(0, n - tol), n + tol];
+  }
+  return out;
+}

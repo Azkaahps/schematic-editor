@@ -6,9 +6,9 @@ const FIXTURE = new URL("../fixtures/registry-fixture.json", import.meta.url).pa
 const bundle: RegistryBundle = {
   version: "fixture-26.1",
   blocks: [
-    { name: "minecraft:air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "empty" },
-    { name: "minecraft:stone", runtimeId: 1, minStateId: 1, maxStateId: 1, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block" },
-    { name: "minecraft:stone_bricks", runtimeId: 2401, minStateId: 2401, maxStateId: 2401, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block" },
+    { name: "minecraft:air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "empty", fullCube: false },
+    { name: "minecraft:stone", runtimeId: 1, minStateId: 1, maxStateId: 1, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block", fullCube: true },
+    { name: "minecraft:stone_bricks", runtimeId: 2401, minStateId: 2401, maxStateId: 2401, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block", fullCube: true },
     {
       name: "minecraft:oak_stairs",
       runtimeId: 3918,
@@ -22,7 +22,7 @@ const bundle: RegistryBundle = {
         { name: "waterlogged", numValues: 2 },
       ],
       defaultProps: { facing: "north", half: "bottom", shape: "straight", waterlogged: "false" },
-      boundingBox: "block",
+      boundingBox: "block", fullCube: true,
     },
   ],
 };
@@ -60,7 +60,7 @@ describe("createRegistry (murni)", () => {
 
   it("tolak nama tanpa prefiks minecraft:", () => {
     expect(() =>
-      createRegistry({ version: "x", blocks: [{ name: "air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "empty" }] }),
+      createRegistry({ version: "x", blocks: [{ name: "air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "empty", fullCube: false }] }),
     ).toThrow();
   });
 

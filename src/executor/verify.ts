@@ -90,12 +90,49 @@ const soft = (cfg: PhaseChecks, name: VerifyCheck["name"], detail: string, findi
 });
 
 /** blocking sejati: FULL CUBE dari collision shapes (bukan boundingBox "block"). */
+function perState(reg: BlockRegistry, rt: number, arrName: "fullCubeStates" | "blocksMovementStates"): boolean | undefined {
+  const name = reg.idOf(rt);
+  if (!name) return undefined;
+  const def = reg.get(name);
+  if (!def) return undefined;
+  const arr = def[arrName];
+  const statesList = def.statesList;
+  if (!arr || !statesList) return undefined;
+  const d = reg.decode(rt);
+  if (!d) return undefined;
+  // posisi dalam statesList (urutan id server) — cocokkan props, bukan posisi
+  const pos = statesList.findIndex((s) => {
+    const a = s.props;
+    const b = d.props;
+    const ka = Object.keys(a);
+    if (ka.length !== Object.keys(b).length) return false;
+    return ka.every((k) => a[k] === b[k]);
+  });
+  return pos >= 0 ? arr[pos] : undefined;
+}
+
 function isFullCube(reg: BlockRegistry, rt: number): boolean {
   if (rt === 0) return false;
   const name = reg.idOf(rt) ?? "";
   const def = reg.get(name);
   if (!def) return false;
-  return def.fullCube ?? def.boundingBox === "block";
+  return perState(reg, rt, "fullCubeStates") ?? def.fullCube;
+}
+
+const OPENABLE_DOOR = /_door$/;
+
+/** blok menghalangi gerak: AABB top > 0.6 (step-up); door terbuka = walkable. */
+function blocksMovement(reg: BlockRegistry, rt: number): boolean {
+  if (rt === 0) return false;
+  const name = reg.idOf(rt) ?? "";
+  const def = reg.get(name);
+  if (!def) return false;
+  const base = perState(reg, rt, "blocksMovementStates") ?? def.fullCube;
+  if (base && OPENABLE_DOOR.test(name)) {
+    const d = reg.decode(rt);
+    if (d && d.props["open"] === "true") return false; // pintu terbuka: tidak ada collision di MC
+  }
+  return base;
 }
 
 const DIR6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const;
@@ -220,15 +257,21 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
     if (!b) {
       checks.push(fail("wall_continuous", "butuh allowedRegion"));
     } else {
-      const openings = (cfg.openings ?? []).map((o) => ({ x: o.coord.x, y: o.coord.y, z: o.coord.z }));
+      const openings = (cfg.openings ?? []).map((o) => ({
+        x: o.coord.x,
+        y0: o.coord.y,
+        y1: o.coord.y + (o.height ?? 2) - 1,
+        z: o.coord.z,
+      }));
       const findings: VerifyFinding[] = [];
       for (let y = b.y0; y <= b.y1; y++)
         for (let z = b.z0; z <= b.z1; z++)
           for (let x = b.x0; x <= b.x1; x++) {
             const onPerimeter = x === b.x0 || x === b.x1 || z === b.z0 || z === b.z1;
             if (!onPerimeter) continue;
-            if (openings.some((o) => o.x === x && o.y === y && o.z === z)) continue;
-            if ((grid.get({ x, y, z }) ?? 0) === 0) findings.push({ coord: { x, y, z }, block: "air", note: "bolong di perimeter" });
+            if (openings.some((o) => o.x === x && o.z === z && y >= o.y0 && y <= o.y1)) continue;
+            const rt = grid.get({ x, y, z }) ?? 0;
+            if (!blocksMovement(reg, rt)) findings.push({ coord: { x, y, z }, block: reg.idOf(rt) ?? "air", note: "bolong di perimeter (tak menghalangi gerak)" });
           }
       checks.push(findings.length ? fail("wall_continuous", `${findings.length} bolong di perimeter`, findings) : pass("wall_continuous", "perimeter solid"));
     }
@@ -242,13 +285,17 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
     } else {
       const volume = (b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1) * (b.z1 - b.z0 + 1);
       if (volume > LIMITS.MAX_VERIFY_VOLUME) {
-        checks.push({ name: "door_reachable", result: "inconclusive", detail: `volume ${volume} > MAX_VERIFY_VOLUME (${LIMITS.MAX_VERIFY_VOLUME}) — BFS dilewati` });
+        checks.push({
+          name: "door_reachable",
+          result: "inconclusive",
+          detail: `volume ${volume} > MAX_VERIFY_VOLUME (${LIMITS.MAX_VERIFY_VOLUME}) — persempit allowedRegion fase (per lantai) atau naikkan batas`,
+        });
       } else {
         const goals = (cfg.openings ?? []).map((o) => `${o.coord.x},${o.coord.y},${o.coord.z}`);
         const walkable = (c: Vec3): boolean => {
           const rt = grid.get(c) ?? 0;
           const rtUp = grid.get({ x: c.x, y: c.y + 1, z: c.z }) ?? 0;
-          return !isFullCube(reg, rt) && !isFullCube(reg, rtUp);
+          return !blocksMovement(reg, rt) && !blocksMovement(reg, rtUp);
         };
         const inRegion = (c: Vec3): boolean => c.x >= b.x0 - 1 && c.x <= b.x1 + 1 && c.y >= b.y0 && c.y <= b.y1 && c.z >= b.z0 - 1 && c.z <= b.z1 + 1;
         const queue: Vec3[] = [];

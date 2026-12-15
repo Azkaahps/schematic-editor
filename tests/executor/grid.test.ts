@@ -130,7 +130,7 @@ describe("foldEvents (event sourcing replay, blok = {name,props})", () => {
     sourceHash: "s",
     get: (n) => {
       const rt = names[n];
-      return rt === undefined ? undefined : { name: n, runtimeId: rt, minStateId: rt, maxStateId: rt, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block" };
+      return rt === undefined ? undefined : { name: n, runtimeId: rt, minStateId: rt, maxStateId: rt, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block", fullCube: true };
     },
     idOf: () => undefined,
     decode: () => undefined,

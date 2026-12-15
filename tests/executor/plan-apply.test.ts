@@ -10,9 +10,9 @@ const REG: BlockRegistry = {
   version: "stub",
   get(name: string): BlockDef | undefined {
     const map: Record<string, BlockDef> = {
-      "minecraft:air": { name: "minecraft:air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "empty" },
-      "minecraft:stone": { name: "minecraft:stone", runtimeId: 1, minStateId: 1, maxStateId: 1, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block" },
-      "minecraft:stone_bricks": { name: "minecraft:stone_bricks", runtimeId: 2401, minStateId: 2401, maxStateId: 2401, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block" },
+      "minecraft:air": { name: "minecraft:air", runtimeId: 0, minStateId: 0, maxStateId: 0, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "empty", fullCube: false },
+      "minecraft:stone": { name: "minecraft:stone", runtimeId: 1, minStateId: 1, maxStateId: 1, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block", fullCube: true },
+      "minecraft:stone_bricks": { name: "minecraft:stone_bricks", runtimeId: 2401, minStateId: 2401, maxStateId: 2401, states: {}, stateDecode: [], defaultProps: {}, boundingBox: "block", fullCube: true },
       "minecraft:oak_stairs": {
         name: "minecraft:oak_stairs",
         runtimeId: 3918,
@@ -26,7 +26,7 @@ const REG: BlockRegistry = {
           { name: "waterlogged", numValues: 2 },
         ],
         defaultProps: { facing: "north", half: "bottom", shape: "straight", waterlogged: "false" },
-        boundingBox: "block",
+        boundingBox: "block", fullCube: true,
       },
     };
     return map[name];
