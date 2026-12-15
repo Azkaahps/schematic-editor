@@ -1,0 +1,11 @@
+run  1 | typo-blok          | verdict=PASS         | attempts=2 | errors=plan:unknown-block
+run  2 | lupa-pintu         | verdict=PASS         | attempts=2 | errors=verify:door_reachable
+run  3 | anchor-nyasar      | verdict=PASS         | attempts=2 | errors=plan:unknown-anchor
+run  4 | di-luar-region     | verdict=PASS         | attempts=3 | errors=verify:diff_whitelist,verify:constraints,verify:diff_whitelist,verify:constraints
+run  5 | terlalu-pendek     | verdict=PASS         | attempts=2 | errors=verify:wall_continuous
+run  6 | tidak-simetris     | verdict=PASS         | attempts=1 | errors=-
+run  7 | overlap-dinding    | verdict=PASS         | attempts=4 | errors=verify:diff_whitelist,verify:wall_continuous,verify:door_reachable,verify:diff_whitelist,verify:wall_continuous,verify:door_reachable,verify:diff_whitelist,verify:wall_continuous,verify:door_reachable
+run  8 | radius-raksasa     | verdict=FAIL(limit)  | attempts=1 | errors=plan:limit-exceeded
+run  9 | remove-salah       | verdict=PASS         | attempts=1 | errors=-
+run 10 | palette-kosong     | verdict=PASS         | attempts=1 | errors=-
+PASS 9/10

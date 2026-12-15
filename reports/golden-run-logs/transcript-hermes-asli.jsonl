@@ -1,0 +1,8 @@
+> DRAFT 1: lantai+walling+atap+remove-pintu+jendela
+{"phase":"plan","attempt":1,"body":"DRAFT1 remove-pintu"}
+{"ok":true,"planId":"5887d1022c4d6c5ef646f8e770e5a0ab399b894e117d3cfba98c6f79105cb9a6","stats":{"opCount":5,"expandedCells":274,"wouldChange":274,"skipped":0,"overlappedCells":19,"byBlock":{"minecraft:stone_bricks":271,"minecraft:glass_pane":3},"bounds":{"from":{"x":1,"y":64,"z":1},"to":{"x":5,"y":79,"z":5}},"sampleCoords":[{"x":1,"y":64,"z":1},{"x":2,"y":64,"z":1},{"x":3,"y":64,"z":1},{"x":4,"y":64,"z":1},{"x":5,"y":64,"z":1}]},"tips":["ada overlap antar-op: cek ulang hitungan (op terakhir menang)"]}{"phase":"apply","attempt":1,"planId":"5887d1022c4d6c5ef646f8e770e5a0ab399b894e117d3cfba98c6f79105cb9a6"}
+{"phase":"verify","attempt":1,"result":""}
+> DRAFT 2: ukir pintu = box AIR + onExisting overwrite
+{"phase":"plan","attempt":2,"planId":"9ba25463852c0d0a026d2657180d30977287ea4c9eac4a2478662860d34e5ce4"}
+{"phase":"apply","attempt":2}
+{"phase":"verify","attempt":2}

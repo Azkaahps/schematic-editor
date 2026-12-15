@@ -1,0 +1,1 @@
+RUN 8 att 1 plan → {"ok":false,"errors":[{"kind":"limit-exceeded","opIndex":null,"limit":"expanded-blocks","max":5000,"actual":5001,"fix":"pecah op besar menjadi beberapa fase/plan kecil"}]}
