@@ -5,22 +5,24 @@
   "turnLimit": 0,
   "modelStop": 1,
   "modelError": 0,
-  "avgTurns": "1.0",
-  "maxTurns": 1,
-  "totalTokens": 16662,
+  "avgTurns": "5.0",
+  "maxTurns": 5,
+  "totalTokens": 76436,
   "errorHistogram": {
     "acc:constraints": 1,
-    "acc:wall_continuous": 1
+    "acc:wall_continuous": 1,
+    "acc:door_reachable": 1
   },
   "perRun": [
     {
       "run": 1,
       "verdict": "MODEL_STOP",
-      "turns": 1,
-      "tokens": 16662,
+      "turns": 5,
+      "tokens": 76436,
       "errors": [
         "acc:constraints",
-        "acc:wall_continuous"
+        "acc:wall_continuous",
+        "acc:door_reachable"
       ]
     }
   ]
