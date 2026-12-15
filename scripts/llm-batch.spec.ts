@@ -1,0 +1,227 @@
+// llm-batch.spec — harness uji LLM asli: loop tool-use model sungguhan.
+// Sistem prompt = docs/agent-prompt.md apa adanya; tools plan/apply/verify/
+// grid_slice (JSON Schema dari Zod); temperature rendah; batas turn per run.
+// Server HTTP per run fresh (in-process). Transkrip + histogram error otomatis.
+import { it, expect } from "vitest";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createSession } from "../src/http/session";
+import { startServer } from "../src/http/server";
+import { loadRegistryFromBundle } from "../src/executor/registry";
+import type { BlockRegistry } from "../src/executor/types";
+
+const env = (n: string, d: string): string => process.env[n] ?? d;
+const BASE = env("LLM_BASE_URL", "http://localhost:20128/v1");
+const KEY = env("LLM_API_KEY", "");
+const MODEL = env("LLM_MODEL", "hb/deepseek-v4-flash:free");
+const MAX_TURNS = Number(env("LLM_MAX_TURNS", "8"));
+const OUT_DIR = env("LLM_OUT_DIR", "reports/llm-batch");
+const TASK_FILE = env("LLM_TASK_FILE", "reports/llm-batch/tasks-menara.jsonl");
+const REAL = new URL("../src/executor/registry.json", import.meta.url).pathname;
+
+const SYSTEM = readFileSync(new URL("../docs/agent-prompt.md", import.meta.url), "utf8");
+
+// ── JSON Schema tools (dari Zod) ──
+const vec3 = { type: "object", properties: { x: { type: "number" }, y: { type: "number" }, z: { type: "number" } }, required: ["x", "y", "z"] } as const;
+const boxFields = { from: vec3, to: vec3 } as const;
+const boxSchema = { type: "object", properties: boxFields, required: ["from", "to"] } as const;
+const opBase = { anchor: { type: "string", description: 'anchor, "world" atau nama anchor' }, block: { anyOf: [{ type: "string" }, { type: "object", properties: { id: { type: "string" }, props: { type: "object" } }, required: ["id"] }], description: 'id penuh "minecraft:..." atau alias palette "$X"' }, onExisting: { type: "string", enum: ["only-air", "overwrite"] }, mode: { type: "string", enum: ["solid", "hollow", "outline"] } } as const;
+const TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "plan",
+      description: "Dry-run: buat plan dari daftar op. TIDAK mengubah grid. Respons: planId + stats.perOp (per op: expanded/wouldChange) + warnings (op-no-effect, remove-overlap-same-plan).",
+      parameters: {
+        type: "object",
+        properties: {
+          buildId: { type: "string" },
+          baseRev: { type: "number" },
+          anchors: { type: "object" },
+          palette: { type: "object" },
+          guards: { type: "array" },
+          ops: {
+            type: "array",
+            items: {
+              oneOf: [
+                { type: "object", properties: { type: { const: "place" }, at: vec3, ...opBase }, required: ["type", "at"] },
+                { type: "object", properties: { type: { const: "box" }, ...boxFields, ...opBase }, required: ["type", "from", "to"] },
+                { type: "object", properties: { type: { const: "walls" }, ...boxFields, ...opBase }, required: ["type", "from", "to"] },
+                { type: "object", properties: { type: { const: "remove" }, ...boxFields }, required: ["type", "from", "to"] },
+                { type: "object", properties: { type: { const: "replace" }, ...boxFields, match: { type: "object" }, ...opBase }, required: ["type", "from", "to", "match"] },
+                { type: "object", properties: { type: { const: "cylinder" }, base: vec3, radius: { type: "number" }, height: { type: "number" }, ...opBase }, required: ["type", "base", "radius", "height"] },
+              ],
+            },
+          },
+        },
+        required: ["buildId", "baseRev", "ops"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "apply",
+      description: "Terapkan plan ke grid (satu-satunya alat yang mengubah grid). idempotencyKey min 8 karakter. Respons: ok/rev/changed atau error (unknown-plan → jalankan plan ulang).",
+      parameters: { type: "object", properties: { planId: { type: "string", pattern: "^[0-9a-f]{64}$" }, idempotencyKey: { type: "string", minLength: 8 } }, required: ["planId", "idempotencyKey"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "verify",
+      description: "Verifikasi struktur. checks: constraints/diff_whitelist/wall_continuous/door_reachable/no_floating/no_gravity_floating/symmetry. allowedRegion = whitelist (blok di luarnya = pelanggaran). checkRegion = kotak BANGUNAN untuk wall/door. constraints & symmetry berasal dari request user (orchestrator). openings = celah disengaja [{coord,height}]. Hasil pass/fail/warning/deferred.",
+      parameters: {
+        type: "object",
+        properties: {
+          checks: { type: "array", items: { type: "string" } },
+          allowedRegion: boxSchema,
+          checkRegion: boxSchema,
+          constraints: { type: "object" },
+          symmetry: { type: "object", properties: { x: { type: "boolean" }, z: { type: "boolean" }, axis: { type: "object" } } },
+          openings: { type: "array", items: { type: "object", properties: { coord: vec3, height: { type: "number" } }, required: ["coord"] } },
+          strict: { type: "boolean" },
+        },
+        required: ["checks"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "grid_slice",
+      description: "Peta teks satu lapisan (y) + legend — untuk melihat grid saat ini.",
+      parameters: { type: "object", properties: { y: { type: "number" } }, required: ["y"] },
+    },
+  },
+];
+
+async function modelCall(messages: unknown[], tools: unknown[]): Promise<any> {
+  const res = await fetch(`${BASE}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(KEY ? { authorization: `Bearer ${KEY}` } : {}) },
+    body: JSON.stringify({ model: MODEL, messages, tools, temperature: 0.2, stream: false, max_tokens: 4000 }),
+  });
+  if (!res.ok) throw new Error(`model ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  return res.json();
+}
+
+async function runOnce(t: { task: string; constraints: unknown; checkRegion: unknown }, idx: number): Promise<any> {
+  const dataDir = mkdtempSync(join(tmpdir(), "llm-batch-run-"));
+  const session = createSession({ dataDir, registry: (await loadRegistryFromBundle(REAL)) as BlockRegistry });
+  const srv = startServer({ session, token: "llm-batch", port: 0 });
+  await new Promise<void>((r) => srv.on("listening", () => r()));
+  const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  const transcript: string[] = [];
+  const errors: string[] = [];
+  const api = async (m: string, p: string, b?: unknown): Promise<any> => {
+    const init: RequestInit = { method: m, headers: { "content-type": "application/json", "x-build-token": "llm-batch" } };
+    if (b) init.body = JSON.stringify(b);
+    const res = await fetch(base + p, init);
+    return res.json();
+  };
+
+  const VERIFY_CFG = {
+    checks: ["constraints", "diff_whitelist", "wall_continuous", "door_reachable", "no_floating", "symmetry"],
+    allowedRegion: { from: { x: 0, y: 60, z: 0 }, to: { x: 8, y: 80, z: 8 } },
+    checkRegion: t.checkRegion,
+    constraints: t.constraints,
+    symmetry: {
+      x: (t.constraints as any).symmetry === "x" || (t.constraints as any).symmetry === "both",
+      z: (t.constraints as any).symmetry === "z" || (t.constraints as any).symmetry === "both",
+    },
+    openings: (t as any).openings ?? [],
+  };
+  const acceptance = async (): Promise<{ ok: boolean; checks: Array<{ name: string; result: string }> }> => {
+    const v = await api("POST", "/verify", VERIFY_CFG);
+    return { ok: v.ok, checks: v.checks };
+  };
+
+  const messages: any[] = [{ role: "system", content: SYSTEM }, { role: "user", content: t.task }];
+  transcript.push(`TASK: ${t.task}`);
+  let turns = 0;
+  let verdict = "FAIL";
+  let tokens = 0;
+
+  try {
+    for (; turns < MAX_TURNS; turns++) {
+      const resp = await modelCall(messages, TOOLS);
+      tokens += resp.usage?.total_tokens ?? 0;
+      const msg = resp.choices[0]!.message;
+      transcript.push(`\n--- turn ${turns + 1} ---`);
+      transcript.push(JSON.stringify(msg).slice(0, 1500));
+      if (msg.tool_calls?.length) {
+        messages.push(msg);
+        for (const tc of msg.tool_calls) {
+          const fn = tc.function.name;
+          const args = JSON.parse(tc.function.arguments ?? "{}");
+          let result: unknown;
+          if (fn === "plan") result = await api("POST", "/plan", args);
+          else if (fn === "apply") result = await api("POST", "/apply", args);
+          else if (fn === "verify") result = await api("POST", "/verify", args);
+          else if (fn === "grid_slice") result = await api("GET", `/grid/slice?y=${args.y}`);
+          else result = { error: `tool tak dikenal: ${fn}` };
+          // kumpulkan jenis error
+          if (result && typeof result === "object") {
+            const r = result as any;
+            if (r.ok === false && r.errors) for (const e of r.errors) errors.push(`plan:${e.kind}`);
+            if (r.ok === false && r.error) errors.push(`tool:${r.error.kind}`);
+            if (r.checks) for (const c of r.checks as Array<{ name: string; result: string }>) if (c.result === "fail" || c.result === "deferred") errors.push(`verify:${c.name}`);
+          }
+          transcript.push(`  → ${fn} ${JSON.stringify(args).slice(0, 200)}`);
+          transcript.push(`  ← ${JSON.stringify(result).slice(0, 800)}`);
+          messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify(result) });
+        }
+        // acceptance (ground truth dari orchestrator config) setelah tiap turn
+        const acc = await acceptance();
+        transcript.push(`  [acceptance] ok=${acc.ok} ${acc.checks.map((c) => `${c.name}:${c.result}`).join(" ")}`);
+        if (acc.ok) {
+          verdict = "PASS";
+          break;
+        }
+      } else {
+        // model selesai tanpa tool call — menyerah/menjawab
+        transcript.push(`  [model] finish_reason=${resp.choices[0]!.finish_reason} tanpa tool call`);
+        verdict = "MODEL_STOP";
+        break;
+      }
+    }
+    if (verdict === "FAIL" && turns >= MAX_TURNS) verdict = "TURN_LIMIT";
+    return { idx, verdict, turns, errors, tokens, task: t.task, transcript };
+  } finally {
+    srv.close();
+  }
+}
+
+it("llm batch (menara)", { timeout: 3600000 }, async () => {
+  mkdirSync(OUT_DIR, { recursive: true });
+  if (!existsSync(TASK_FILE)) throw new Error(`task file tidak ada: ${TASK_FILE}`);
+  const tasks = readFileSync(TASK_FILE, "utf8").split("\n").filter((l) => l.trim().length > 0 && !l.trim().startsWith("#")).map((l) => JSON.parse(l));
+  const results = [];
+  for (let i = 0; i < tasks.length; i++) {
+    const r = await runOnce(tasks[i]!, i + 1);
+    writeFileSync(join(OUT_DIR, `run-${String(i + 1).padStart(2)}.jsonl`), r.transcript.join("\n"));
+    results.push(r);
+    console.log(`run ${String(i + 1).padStart(2)} | ${r.verdict.padEnd(10)} | turns=${r.turns} | tokens=${r.tokens} | errors=${r.errors.slice(0, 6).join(",") || "-"}`);
+  }
+  // histogram otomatis
+  const hist: Record<string, number> = {};
+  for (const r of results) for (const e of r.errors) hist[e] = (hist[e] ?? 0) + 1;
+  const summary = {
+    model: MODEL,
+    runs: results.length,
+    pass: results.filter((r) => r.verdict === "PASS").length,
+    turnLimit: results.filter((r) => r.verdict === "TURN_LIMIT").length,
+    modelStop: results.filter((r) => r.verdict === "MODEL_STOP").length,
+    avgTurns: (results.reduce((a, r) => a + r.turns, 0) / results.length).toFixed(1),
+    maxTurns: Math.max(...results.map((r) => r.turns)),
+    totalTokens: results.reduce((a, r) => a + r.tokens, 0),
+    errorHistogram: hist,
+    perRun: results.map((r) => ({ run: r.idx, verdict: r.verdict, turns: r.turns, tokens: r.tokens, errors: r.errors })),
+  };
+  writeFileSync(join(OUT_DIR, "summary.json"), JSON.stringify(summary, null, 2));
+  console.log("\n=== RINGKASAN ===");
+  console.log(JSON.stringify(summary, null, 2));
+  expect(results.some((r) => r.verdict === "PASS")).toBe(true);
+});
