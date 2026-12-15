@@ -72,15 +72,13 @@ const TOOLS = [
     type: "function",
     function: {
       name: "verify",
-      description: "Verifikasi struktur. checks: constraints/diff_whitelist/wall_continuous/door_reachable/no_floating/no_gravity_floating/symmetry. allowedRegion = whitelist; checkRegion = kotak BANGUNAN (wall/door); constraints dari request user (orchestrator); openings = celah disengaja [{coord,height}]. Hasil pass/fail/warning/inconclusive/deferred.",
+      description: "Verifikasi struktur. checks: constraints/diff_whitelist/wall_continuous/door_reachable/no_floating/no_gravity_floating/symmetry. allowedRegion = whitelist; checkRegion = kotak BANGUNAN (wall/door); openings = celah disengaja [{coord,height}]. constraints ditulis ORCHESTRATOR — jangan kirim constraints/symmetry di sini (akan ditolak). Hasil pass/fail/warning/inconclusive/deferred.",
       parameters: {
         type: "object",
         properties: {
           checks: { type: "array", items: { type: "string" } },
           allowedRegion: boxSchema,
           checkRegion: boxSchema,
-          constraints: { type: "object" },
-          symmetry: { type: "object", properties: { x: { type: "boolean" }, z: { type: "boolean" }, axis: { type: "object" } } },
           openings: { type: "array", items: { type: "object", properties: { coord: vec3, height: { type: "number" } }, required: ["coord"] } },
           strict: { type: "boolean" },
         },
@@ -222,7 +220,7 @@ async function runOnce(t: { task: string; constraints: unknown; checkRegion: unk
         }
         // acceptance (ground truth dari orchestrator config) setelah tiap turn
         const acc = await acceptance();
-        transcript.push(`  [acceptance] ok=${acc.ok} ${acc.checks.map((c) => `${c.name}:${c.result}`).join(" ")}`);
+        transcript.push(`  [acceptance] ok=${acc.ok} ${acc.checks.map((c) => `${c.name}:${c.result}${c.result === "fail" || c.result === "deferred" ? `(${(c as any).detail ?? ""}`.slice(0, 90) + ")" : ""}`).join(" ")}`);
         if (acc.ok) {
           verdict = "PASS";
           break;

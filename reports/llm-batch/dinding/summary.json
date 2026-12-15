@@ -1,0 +1,131 @@
+{
+  "model": "hb/deepseek-v4-flash:free",
+  "runs": 10,
+  "pass": 0,
+  "turnLimit": 4,
+  "modelStop": 6,
+  "modelError": 0,
+  "avgTurns": "5.6",
+  "maxTurns": 8,
+  "totalTokens": 537412,
+  "errorHistogram": {
+    "acc:constraints": 10,
+    "acc:wall_continuous": 10,
+    "tool:invalid-verify": 3,
+    "verify:wall_continuous": 1,
+    "acc:door_reachable": 3,
+    "tool:invalid-plan": 1,
+    "acc:diff_whitelist": 1
+  },
+  "perRun": [
+    {
+      "run": 1,
+      "verdict": "TURN_LIMIT",
+      "turns": 8,
+      "tokens": 86881,
+      "errors": [
+        "acc:constraints",
+        "acc:wall_continuous",
+        "tool:invalid-verify",
+        "verify:wall_continuous"
+      ]
+    },
+    {
+      "run": 2,
+      "verdict": "MODEL_STOP",
+      "turns": 5,
+      "tokens": 47866,
+      "errors": [
+        "acc:constraints",
+        "acc:wall_continuous",
+        "acc:door_reachable",
+        "tool:invalid-verify"
+      ]
+    },
+    {
+      "run": 3,
+      "verdict": "TURN_LIMIT",
+      "turns": 8,
+      "tokens": 76113,
+      "errors": [
+        "tool:invalid-plan",
+        "acc:constraints",
+        "acc:wall_continuous"
+      ]
+    },
+    {
+      "run": 4,
+      "verdict": "TURN_LIMIT",
+      "turns": 8,
+      "tokens": 77653,
+      "errors": [
+        "acc:constraints",
+        "acc:wall_continuous",
+        "acc:diff_whitelist",
+        "acc:door_reachable"
+      ]
+    },
+    {
+      "run": 5,
+      "verdict": "MODEL_STOP",
+      "turns": 4,
+      "tokens": 36319,
+      "errors": [
+        "acc:constraints",
+        "acc:wall_continuous"
+      ]
+    },
+    {
+      "run": 6,
+      "verdict": "MODEL_STOP",
+      "turns": 1,
+      "tokens": 14395,
+      "errors": [
+        "acc:constraints",
+        "acc:wall_continuous"
+      ]
+    },
+    {
+      "run": 7,
+      "verdict": "MODEL_STOP",
+      "turns": 7,
+      "tokens": 66505,
+      "errors": [
+        "acc:constraints",
+        "acc:wall_continuous"
+      ]
+    },
+    {
+      "run": 8,
+      "verdict": "TURN_LIMIT",
+      "turns": 8,
+      "tokens": 61469,
+      "errors": [
+        "acc:constraints",
+        "acc:wall_continuous"
+      ]
+    },
+    {
+      "run": 9,
+      "verdict": "MODEL_STOP",
+      "turns": 3,
+      "tokens": 30967,
+      "errors": [
+        "acc:constraints",
+        "acc:wall_continuous"
+      ]
+    },
+    {
+      "run": 10,
+      "verdict": "MODEL_STOP",
+      "turns": 4,
+      "tokens": 39244,
+      "errors": [
+        "acc:constraints",
+        "acc:wall_continuous",
+        "acc:door_reachable",
+        "tool:invalid-verify"
+      ]
+    }
+  ]
+}
