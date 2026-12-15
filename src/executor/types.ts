@@ -48,7 +48,7 @@ export const BlockRefSchema = z.union([z.string().regex(ANCHOR_REGEX), BlockSpec
 export type BlockRef = z.infer<typeof BlockRefSchema>;
 
 export const PaletteSchema = z
-  .record(z.string().regex(ANCHOR_REGEX), BlockSpecSchema)
+  .record(z.string().regex(ANCHOR_REGEX, "alias palette harus dimulai $ (mis. $W)"), BlockSpecSchema)
   .refine((r) => Object.keys(r).length <= LIMITS.MAX_ALIASES, `maks ${LIMITS.MAX_ALIASES} alias`);
 export type Palette = z.infer<typeof PaletteSchema>;
 

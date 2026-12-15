@@ -78,7 +78,8 @@ export function createHttpHandler(opts: ServerOptions): (req: IncomingMessage, r
       if (method === "POST" && path === "/plan") {
         const parsed = PlanRequestSchema.safeParse(JSON.parse(await readBody(req)));
         if (!parsed.success) {
-          json(res, 422, { ok: false, error: { kind: "invalid-plan", message: parsed.error.issues[0]?.message, fix: "perbaiki payload sesuai schema (Zod)" } });
+          const i = parsed.error.issues[0]!;
+          json(res, 422, { ok: false, error: { kind: "invalid-plan", message: `${i.path.length ? i.path.join(".") : "body"}: ${i.message}`, fix: "perbaiki payload sesuai schema (Zod)" } });
           return;
         }
         const req2 = parsed.data as PlanRequest;
