@@ -3,22 +3,26 @@
   "runs": 1,
   "pass": 0,
   "turnLimit": 0,
-  "modelStop": 0,
-  "modelError": 1,
-  "avgTurns": "0.0",
-  "maxTurns": 0,
-  "totalTokens": 0,
+  "modelStop": 1,
+  "modelError": 0,
+  "avgTurns": "5.0",
+  "maxTurns": 5,
+  "totalTokens": 47293,
   "errorHistogram": {
-    "This operation was aborted": 1
+    "acc:constraints": 1,
+    "acc:wall_continuous": 1,
+    "verify:wall_continuous": 1
   },
   "perRun": [
     {
       "run": 1,
-      "verdict": "MODEL_ERROR",
-      "turns": 0,
-      "tokens": 0,
+      "verdict": "MODEL_STOP",
+      "turns": 5,
+      "tokens": 47293,
       "errors": [
-        "This operation was aborted"
+        "acc:constraints",
+        "acc:wall_continuous",
+        "verify:wall_continuous"
       ]
     }
   ]

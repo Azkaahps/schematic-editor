@@ -162,8 +162,15 @@ async function runOnce(t: { task: string; constraints: unknown; checkRegion: unk
     openings: (t as any).openings ?? [],
   };
   let modelOpenings: any[] = [];
+  let modelCheckRegion: any = null;
   const acceptance = async (): Promise<{ ok: boolean; checks: Array<{ name: string; result: string }> }> => {
-    const cfg = { ...VERIFY_CFG, openings: modelOpenings.length ? modelOpenings : VERIFY_CFG.openings };
+    const cfg = {
+      ...VERIFY_CFG,
+      openings: modelOpenings.length ? modelOpenings : VERIFY_CFG.openings,
+      // kotak bangunan dideklarasikan AGENT (posisi dinding/menara pilihan model);
+      // orchestrator tetap tegakkan constraints user (extent grid, bukan box deklarasi)
+      checkRegion: modelCheckRegion ?? VERIFY_CFG.checkRegion,
+    };
     const v = await api("POST", "/verify", cfg);
     if (v.checks) for (const c of v.checks as Array<{ name: string; result: string }>) if (c.result === "fail" || c.result === "deferred") errors.push(`acc:${c.name}`);
     return { ok: v.ok, checks: v.checks };
@@ -206,6 +213,7 @@ async function runOnce(t: { task: string; constraints: unknown; checkRegion: unk
           else if (fn === "verify") {
             result = await api("POST", "/verify", args);
             if ((args as any).openings?.length) modelOpenings = (args as any).openings;
+            if ((args as any).checkRegion) modelCheckRegion = (args as any).checkRegion;
           } else if (fn === "grid_slice") result = await api("GET", `/grid/slice?y=${(args as any).y}`);
           else result = { error: `tool tak dikenal: ${fn}` };
           // kumpulkan jenis error
