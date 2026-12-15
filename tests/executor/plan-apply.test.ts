@@ -503,3 +503,59 @@ describe("property: plan deterministik & apply efek tunggal", () => {
     expect(g.rev).toBe(rev1);
   });
 });
+
+describe("plan: perOp + warnings (Manuel #4 — op tak berefek harus terlihat)", () => {
+  const baseReq = { buildId: "b", baseRev: 0, anchors: {}, palette: {}, guards: [] };
+
+  it("remove yang mengenai sel yang ditempati op lain dalam plan sama → warning remove-overlap-same-plan", () => {
+    const g = new Grid();
+    const r = plan(
+      { ...baseReq, ops: [
+        { type: "box", anchor: "world", block: { id: "minecraft:stone_bricks" }, from: { x: 1, y: 64, z: 1 }, to: { x: 3, y: 64, z: 1 } },
+        { type: "remove", anchor: "world", from: { x: 2, y: 64, z: 1 }, to: { x: 2, y: 64, z: 1 } },
+      ] } as unknown as PlanRequest,
+      g, REG,
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.warnings.some((w) => w.kind === "remove-overlap-same-plan")).toBe(true);
+      expect(r.warnings[0]!.message).toContain("minecraft:air");
+      // perOp: op 1 (remove) tidak berefek — snapshot pra-plan
+      const op1 = r.stats.perOp!.find((e) => e.opIndex === 1)!;
+      expect(op1.expanded).toBe(0);
+      expect(op1.wouldChange).toBe(0);
+    }
+  });
+
+  it("box-air + onExisting overwrite pada plan sama → ukiran bekerja, tanpa warning", () => {
+    const g = new Grid();
+    const r = plan(
+      { ...baseReq, ops: [
+        { type: "box", anchor: "world", block: { id: "minecraft:stone_bricks" }, from: { x: 1, y: 64, z: 1 }, to: { x: 3, y: 64, z: 1 } },
+        { type: "box", anchor: "world", block: { id: "minecraft:air" }, onExisting: "overwrite", from: { x: 2, y: 64, z: 1 }, to: { x: 2, y: 64, z: 1 } },
+      ] } as unknown as PlanRequest,
+      g, REG,
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.warnings.some((w) => w.kind === "remove-overlap-same-plan")).toBe(false);
+      const op1 = r.stats.perOp!.find((e) => e.opIndex === 1)!;
+      expect(op1.wouldChange).toBe(1); // ukiran menang (op terakhir)
+    }
+  });
+
+  it("op yang mengubah 0 sel (hanya-air menimpa blok sama) → warning op-no-effect", () => {
+    const g = new Grid();
+    g.set({ x: 1, y: 64, z: 1 }, 2401);
+    const r = plan(
+      { ...baseReq, ops: [{ type: "box", anchor: "world", block: { id: "minecraft:stone_bricks" }, from: { x: 1, y: 64, z: 1 }, to: { x: 1, y: 64, z: 1 } }] } as unknown as PlanRequest,
+      g, REG,
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.warnings.some((w) => w.kind === "op-no-effect")).toBe(true);
+      expect(r.stats.perOp![0]!.expanded).toBe(1);
+      expect(r.stats.perOp![0]!.wouldChange).toBe(0);
+    }
+  });
+});

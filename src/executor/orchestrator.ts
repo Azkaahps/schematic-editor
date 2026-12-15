@@ -9,7 +9,7 @@ import { LIMITS } from "./types";
 export type Verdict = "pass" | "fail" | "inconclusive";
 
 export function classify(r: VerifyResult): Verdict {
-  if (r.checks.some((c) => c.result === "fail")) return "fail";
+  if (r.checks.some((c) => c.result === "fail" || c.result === "deferred")) return "fail";
   if (r.checks.some((c) => c.result === "inconclusive")) return "inconclusive";
   return "pass";
 }

@@ -266,6 +266,8 @@ export interface PlanStats {
   bounds: Box | null;
   /** 5 koordinat pertama placements — untuk agent membandingkan dengan niat. */
   sampleCoords?: Vec3[];
+  /** rincian per op: berapa sel disentuh vs diubah — op tak berefek harus terlihat. */
+  perOp?: Array<{ opIndex: number; expanded: number; wouldChange: number; skipped: number; targetCells: number }>;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -277,6 +279,8 @@ export interface PlanOk {
   baseRev: number;
   touchedHash: string;
   stats: PlanStats;
+  /** peringatan non-fatal: op tak berefek, remove-overlap-plan-sama, dsb. */
+  warnings: Array<{ opIndex: number | null; kind: string; message: string }>;
 }
 export interface PlanFail {
   ok: false;

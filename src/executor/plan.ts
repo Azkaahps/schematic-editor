@@ -7,6 +7,7 @@ import type {
   GridLike,
   Op,
   PlanError,
+  PlanOk,
   PlanRequest,
   PlanResult,
   PlanStats,
@@ -184,6 +185,7 @@ export function plan(req: PlanRequest, grid: GridLike, registry: BlockRegistry):
         if (placements.length >= ctx.maxExpanded) {
           return { ok: false, errors: [{ kind: "limit-exceeded", opIndex: null, limit: "expanded-blocks", max: ctx.maxExpanded, actual: ctx.maxExpanded + 1 }], truncated: false };
         }
+        p.opIndex = oi; // expandAll dipanggil per-op → opIndex di dalamnya selalu 0
         placements.push(p);
       }
     }
@@ -191,6 +193,7 @@ export function plan(req: PlanRequest, grid: GridLike, registry: BlockRegistry):
 
   // aturan overlap: sel yang disentuh ≥2 op → op BERINDEKS LEBIH BESAR menang
   // (dedupe; placement pertama sel itu dibuang). overlappedCells = sel yg overlap.
+  const rawPlacements = placements.slice(); // untuk perOp (simulasi urutan SEBELUM dedupe)
   let overlappedCells = 0;
   {
     const byKey = new Map<string, ExpandedPlacement>();
@@ -201,6 +204,73 @@ export function plan(req: PlanRequest, grid: GridLike, registry: BlockRegistry):
     }
     placements.length = 0;
     placements.push(...byKey.values());
+  }
+
+  // ── perOp + warning (Manuel #4): op yang TIDAK berefek harus terlihat ──
+  // Semantik perOp = simulasi URUTAN op: berapa sel yang berubah vs keadaan
+  // SEBELUM op itu dalam plan (bukan vs grid pra-plan — air-carve pada dinding
+  // plan sama TETAP dihitung berubah).
+  const warnings: PlanOk["warnings"] = [];
+  const perOp: PlanOk["stats"]["perOp"] = [];
+  {
+    const running = new Map<string, number>(); // coord → rt (simulasi urutan; seed = grid pra-plan)
+    const changedByOp = new Map<number, number>();
+    const expandedByOp = new Map<number, number>();
+    for (const p of rawPlacements) {
+      const k = `${p.coord.x},${p.coord.y},${p.coord.z}`;
+      if (!running.has(k)) running.set(k, grid.get(p.coord) ?? 0);
+    }
+    for (const p of rawPlacements) {
+      expandedByOp.set(p.opIndex, (expandedByOp.get(p.opIndex) ?? 0) + 1);
+      const k = `${p.coord.x},${p.coord.y},${p.coord.z}`;
+      const newRt = rtOf(registry, p.block.name);
+      if ((running.get(k) ?? 0) !== newRt) {
+        changedByOp.set(p.opIndex, (changedByOp.get(p.opIndex) ?? 0) + 1);
+        running.set(k, newRt);
+      }
+    }
+    // deteksi remove yang targetnya (box op) ditempati op LAIN dalam plan sama
+    const nonAirByOp = new Map<string, number>(); // coord → opIndex (hanya non-air)
+    for (const p of placements) {
+      if (p.block.name === "minecraft:air") continue;
+      nonAirByOp.set(`${p.coord.x},${p.coord.y},${p.coord.z}`, p.opIndex);
+    }
+    for (let oi = 0; oi < req.ops.length; oi++) {
+      const op = req.ops[oi]!;
+      const expanded = expandedByOp.get(oi) ?? 0;
+      const changed = changedByOp.get(oi) ?? 0;
+      if (op.type === "remove") {
+        const anchorName = op.anchor ?? "world";
+        const anchorCfg = (anchorName === "world" ? undefined : ctx.anchors[anchorName]) ?? { origin: { x: 0, y: 0, z: 0 }, rotationY: 0, mirrorX: false };
+        const b = normBox({ from: op.from, to: op.to });
+        let overlapSamePlan = 0;
+        for (let z = b.z0; z <= b.z1; z++)
+          for (let y = b.y0; y <= b.y1; y++)
+            for (let x = b.x0; x <= b.x1; x++) {
+              const w = applyAnchor({ x, y, z }, anchorCfg);
+              const other = nonAirByOp.get(`${w.x},${w.y},${w.z}`);
+              if (other !== undefined && other !== oi) overlapSamePlan++;
+            }
+        if (overlapSamePlan > 0) {
+          warnings.push({
+            opIndex: oi,
+            kind: "remove-overlap-same-plan",
+            message: `remove op #${oi} mengenai ${overlapSamePlan} sel yang ditempati op lain dalam plan sama — snapshot pra-plan membuatnya tak berefek; gunakan box {id:"minecraft:air"} + onExisting:"overwrite"`,
+          });
+        }
+      }
+      perOp.push({ opIndex: oi, expanded, wouldChange: changed, skipped: expanded - changed, targetCells: expanded });
+    }
+    // warning generik: op menyentuh sel tapi TIDAK mengubah apa pun dalam urutan
+    for (const e of perOp) {
+      if (e.expanded > 0 && e.wouldChange === 0) {
+        warnings.push({
+          opIndex: e.opIndex,
+          kind: "op-no-effect",
+          message: `op #${e.opIndex} menyentuh ${e.expanded} sel tapi mengubah 0 sel dalam urutan plan (blok sudah sama atau hanya-air menimpa non-air)`,
+        });
+      }
+    }
   }
 
   // koordinat & allowedRegion
@@ -257,8 +327,9 @@ export function plan(req: PlanRequest, grid: GridLike, registry: BlockRegistry):
     byBlock,
     bounds: boundsOf(placements),
     sampleCoords: placements.slice(0, 5).map((p) => ({ x: p.coord.x, y: p.coord.y, z: p.coord.z })),
+    perOp,
   };
 
   cache.set(planId, { planId, req, placements, touchedHash, baseRev: req.baseRev, at: Date.now() });
-  return { ok: true, planId, baseRev: req.baseRev, touchedHash, stats };
+  return { ok: true, planId, baseRev: req.baseRev, touchedHash, stats, warnings };
 }

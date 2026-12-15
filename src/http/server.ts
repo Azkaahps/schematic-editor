@@ -88,7 +88,8 @@ export function createHttpHandler(opts: ServerOptions): (req: IncomingMessage, r
           json(res, 200, {
             ok: true,
             planId: r.planId,
-            stats: { ...r.stats, sampleCoords: r.stats.sampleCoords ?? [] },
+            stats: { ...r.stats, sampleCoords: r.stats.sampleCoords ?? [], perOp: r.stats.perOp ?? [] },
+            warnings: r.warnings,
             tips: r.stats.overlappedCells > 0 ? ["ada overlap antar-op: cek ulang hitungan (op terakhir menang)"] : [],
           });
         } else {

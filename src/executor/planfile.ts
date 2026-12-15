@@ -29,6 +29,8 @@ export const PhaseSchema = z.object({
   name: z.string().min(1),
   type: z.enum(PHASE_TYPES).default("generic"),
   allowedRegion: BoxSchema.optional(),
+  /** region check geometris (wall/door) — kotak BANGUNAN; default allowedRegion. */
+  checkRegion: BoxSchema.optional(),
   expect: z
     .record(z.string(), z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]))
     .refine(

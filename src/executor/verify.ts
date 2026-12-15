@@ -5,17 +5,14 @@ import type { Grid } from "./grid";
 
 /**
  * verify — verifikasi struktural tanpa vision (SPEC §7, §11).
- * v2 (review Manuel #2):
- * - blocking/support memakai FULL CUBE dari collision shapes, bukan boundingBox
- *   "block" (karpet/slab/stairs/door ikut "block" tapi bukan kubus penuh).
- * - no_floating = KONEKTIVITAS: flood-fill 6-arah dari tanah lewat semua blok
- *   non-air; komponen yang tidak menyentuh tanah = melayang.
- * - severity: hard-fail = expect, diff_whitelist, wall_continuous,
- *   no_gravity_floating; soft = no_floating, symmetry (warning kecuali
- *   cfg.strict → ikut gating).
- * - symmetry: axis boleh dideklarasikan eksplisit (fallback pusat bounds).
- * - door_reachable per-lantai: region & openings dideklarasikan per fase
- *   (bangunan bertingkat: deklarasikan lantai per fase di plan.json).
+ * v3 (review Manuel #5):
+ * - checkRegion TERPISAH dari allowedRegion: wall/door pakai checkRegion
+ *   (kotak BANGUNAN), whitelist pakai allowedRegion — menara inset tidak
+ *   otomatis bolong.
+ * - Urutan ROOT-CAUSE: constraints → expect → diff_whitelist → wall/door
+ *   (deferred bila diff_whitelist gagal) → no_floating → no_gravity → symmetry.
+ * - Perimeter checkRegion kosong → pesan spesifik "region lebih besar dari
+ *   bangunan".
  */
 
 export const CHECK_NAMES = ["wall_continuous", "no_floating", "door_reachable", "no_gravity_floating", "symmetry", "diff_whitelist", "constraints"] as const;
@@ -39,7 +36,10 @@ const DEFAULT_ALLOW_FLOATING = [
 const GRAVITY_BLOCKS = new Set(["minecraft:sand", "minecraft:red_sand", "minecraft:gravel", "minecraft:anvil", "minecraft:chipped_anvil", "minecraft:damaged_anvil", "minecraft:concrete_powder"]);
 
 export interface PhaseChecks {
+  /** whitelist: perubahan DI LUAR region ini = pelanggaran (diff_whitelist). */
   allowedRegion?: Box;
+  /** region untuk check geometris (wall_continuous/door_reachable) — kotak BANGUNAN; default allowedRegion. */
+  checkRegion?: Box;
   /** region fase SEBELUMNYA — blok di luar allowedRegion TAPI di dalam exempt = bukan pelanggaran. */
   exemptRegions?: Box[];
   /** total kumulatif per blok di akhir fase: nama → [min, max] inklusif. */
@@ -73,7 +73,7 @@ export interface VerifyFinding {
   note: string;
 }
 
-export type CheckResult = "pass" | "fail" | "warning" | "inconclusive";
+export type CheckResult = "pass" | "fail" | "warning" | "inconclusive" | "deferred";
 
 export interface VerifyCheck {
   name: CheckName | "expect";
@@ -102,6 +102,12 @@ const soft = (cfg: PhaseChecks, name: VerifyCheck["name"], detail: string, findi
   result: cfg.strict ? "fail" : "warning",
   detail,
   findings: findings.slice(0, MAX_FINDINGS),
+});
+/** akar belum beres → turunan tidak dievaluasi (Manuel #5: sembunyikan sampai akar beres). */
+const deferred = (name: VerifyCheck["name"], root: string): VerifyCheck => ({
+  name,
+  result: "deferred",
+  detail: `tidak dievaluasi: perbaiki ${root} dulu (akar masalah)`,
 });
 
 /** blocking sejati: FULL CUBE dari collision shapes (bukan boundingBox "block"). */
@@ -175,6 +181,49 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
 
   const bounds = grid.bounds;
   const groundY = bounds ? Math.min(bounds.from.y, bounds.to.y) : 0;
+  const regionBox = cfg.checkRegion ? normBox(cfg.checkRegion) : cfg.allowedRegion ? normBox(cfg.allowedRegion) : null;
+
+  // ── constraints: MAKSUD request user (ditulis orchestrator, bukan agent) ──
+  if (cfg.checks.includes("constraints")) {
+    const c = cfg.constraints;
+    if (!c) {
+      checks.push(fail("constraints", "butuh constraints (ditulis orchestrator, bukan agent)"));
+    } else {
+      // ukur BUILD (extent blok terpasang), bukan box deklarasi grid
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      const levels = new Set<number>();
+      let n = 0;
+      for (const e of grid.entries()) {
+        x0 = Math.min(x0, e.coord.x); x1 = Math.max(x1, e.coord.x);
+        y0 = Math.min(y0, e.coord.y); y1 = Math.max(y1, e.coord.y);
+        z0 = Math.min(z0, e.coord.z); z1 = Math.max(z1, e.coord.z);
+        levels.add(e.coord.y);
+        n++;
+      }
+      const bad: string[] = [];
+      if (n === 0) bad.push("grid kosong");
+      else {
+        const height = y1 - y0 + 1;
+        if (c.minHeight !== undefined && height < c.minHeight) bad.push(`tinggi ${height} < min ${c.minHeight}`);
+        if (c.maxHeight !== undefined && height > c.maxHeight) bad.push(`tinggi ${height} > max ${c.maxHeight}`);
+        if (c.footprint) {
+          const fp = normBox(c.footprint);
+          if (x0 < fp.x0 || x1 > fp.x1 || z0 < fp.z0 || z1 > fp.z1) {
+            bad.push(`extent x${x0}..${x1}, z${z0}..${z1} di luar footprint x${fp.x0}..${fp.x1}, z${fp.z0}..${fp.z1}`);
+          }
+        }
+        if (c.floors !== undefined && levels.size < c.floors) bad.push(`lantai ${levels.size} < ${c.floors} (level-y dengan blok)`);
+        if (c.symmetry) {
+          const sym = cfg.symmetry ?? {};
+          const wantX = c.symmetry === "x" || c.symmetry === "both";
+          const wantZ = c.symmetry === "z" || c.symmetry === "both";
+          if (wantX && !sym.x) bad.push("butuh symmetry.x=true");
+          if (wantZ && !sym.z) bad.push("butuh symmetry.z=true");
+        }
+      }
+      checks.push(bad.length ? fail("constraints", bad.join("; ")) : pass("constraints", "memenuhi constraint user"));
+    }
+  }
 
   // ── expect: total kumulatif per blok ──
   if (cfg.expect) {
@@ -192,7 +241,8 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
     checks.push(bad.length ? fail("expect", bad.join("; ")) : pass("expect", "semua jumlah dalam rentang"));
   }
 
-  // ── diff_whitelist: sel berubah di luar allowedRegion (dan exempt) ──
+  // ── diff_whitelist: AKAR — sel berubah di luar allowedRegion (dan exempt) ──
+  let whitelistOk = true;
   if (cfg.checks.includes("diff_whitelist")) {
     const allowed = cfg.allowedRegion ? normBox(cfg.allowedRegion) : null;
     const exempts = (cfg.exemptRegions ?? []).map(normBox);
@@ -203,7 +253,113 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
         findings.push({ coord: c, block: reg.idOf(e.runtimeId) ?? "?", note: "di luar allowedRegion fase" });
       }
     }
+    whitelistOk = findings.length === 0;
     checks.push(findings.length ? fail("diff_whitelist", `${findings.length} sel di luar wilayah`, findings) : pass("diff_whitelist", "tidak ada perubahan di luar wilayah"));
+  }
+
+  // ── wall_continuous: perimeter checkRegion solid, kecuali openings ──
+  if (cfg.checks.includes("wall_continuous")) {
+    const b = regionBox;
+    if (!b) {
+      checks.push(fail("wall_continuous", "butuh checkRegion/allowedRegion"));
+    } else if (!whitelistOk) {
+      checks.push(deferred("wall_continuous", "diff_whitelist"));
+    } else {
+      // perimeter region kosong = region lebih besar dari bangunan → pesan spesifik
+      let perimeterBlocks = 0;
+      for (let y = b.y0; y <= b.y1; y++)
+        for (let x = b.x0; x <= b.x1; x++) {
+          if (x === b.x0 || x === b.x1) {
+            for (let z = b.z0; z <= b.z1; z++) if ((grid.get({ x, y, z }) ?? 0) !== 0) perimeterBlocks++;
+          } else if ((grid.get({ x, y, z: b.z0 }) ?? 0) !== 0 || (grid.get({ x, y, z: b.z1 }) ?? 0) !== 0) {
+            perimeterBlocks++;
+          }
+        }
+      if (perimeterBlocks === 0) {
+        checks.push(fail("wall_continuous", `perimeter region x${b.x0}..${b.x1}, y${b.y0}..${b.y1}, z${b.z0}..${b.z1} TIDAK berisi blok — region mungkin lebih besar dari bangunan; kecilkan checkRegion ke kotak bangunan`));
+      } else {
+        const openings = (cfg.openings ?? []).map((o) => ({
+          x: o.coord.x,
+          y0: o.coord.y,
+          y1: o.coord.y + (o.height ?? 2) - 1,
+          z: o.coord.z,
+        }));
+        const findings: VerifyFinding[] = [];
+        for (let y = b.y0; y <= b.y1; y++)
+          for (let z = b.z0; z <= b.z1; z++)
+            for (let x = b.x0; x <= b.x1; x++) {
+              const onPerimeter = x === b.x0 || x === b.x1 || z === b.z0 || z === b.z1;
+              if (!onPerimeter) continue;
+              if (openings.some((o) => o.x === x && o.z === z && y >= o.y0 && y <= o.y1)) continue;
+              const rt = grid.get({ x, y, z }) ?? 0;
+              if (!blocksMovement(reg, rt)) findings.push({ coord: { x, y, z }, block: reg.idOf(rt) ?? "air", note: "bolong di perimeter (tak menghalangi gerak)" });
+            }
+        checks.push(findings.length ? fail("wall_continuous", `${findings.length} bolong di perimeter`, findings) : pass("wall_continuous", "perimeter solid"));
+      }
+    }
+  }
+
+  // ── door_reachable: BFS dari luar, celah passable tinggi 2 ──
+  if (cfg.checks.includes("door_reachable")) {
+    const b = regionBox;
+    if (!b) {
+      checks.push(fail("door_reachable", "butuh checkRegion/allowedRegion"));
+    } else if (!whitelistOk) {
+      checks.push(deferred("door_reachable", "diff_whitelist"));
+    } else {
+      const volume = (b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1) * (b.z1 - b.z0 + 1);
+      if (volume > LIMITS.MAX_VERIFY_VOLUME) {
+        checks.push({
+          name: "door_reachable",
+          result: "inconclusive",
+          detail: `volume ${volume} > MAX_VERIFY_VOLUME (${LIMITS.MAX_VERIFY_VOLUME}) — persempit checkRegion fase (per lantai) atau naikkan batas`,
+        });
+      } else {
+        const goals = (cfg.openings ?? []).map((o) => `${o.coord.x},${o.coord.y},${o.coord.z}`);
+        const walkable = (c: Vec3): boolean => {
+          const rt = grid.get(c) ?? 0;
+          const rtUp = grid.get({ x: c.x, y: c.y + 1, z: c.z }) ?? 0;
+          const pass = (r: number): boolean => {
+            if (!blocksMovement(reg, r)) return true;
+            const n = reg.idOf(r) ?? "";
+            return isPlayerOpenable(n); // pintu kayu tertutup/trapdoor/gate: pemain bisa buka
+          };
+          return pass(rt) && pass(rtUp);
+        };
+        const inRegion = (c: Vec3): boolean => c.x >= b.x0 - 1 && c.x <= b.x1 + 1 && c.y >= b.y0 && c.y <= b.y1 && c.z >= b.z0 - 1 && c.z <= b.z1 + 1;
+        const queue: Vec3[] = [];
+        const visited = new Set<string>();
+        const push = (c: Vec3) => {
+          const k = `${c.x},${c.y},${c.z}`;
+          if (!visited.has(k) && inRegion(c) && walkable(c)) {
+            visited.add(k);
+            queue.push(c);
+          }
+        };
+        for (let y = b.y0; y <= b.y1; y++)
+          for (let z = b.z0; z <= b.z1; z++) {
+            push({ x: b.x0 - 1, y, z });
+            push({ x: b.x1 + 1, y, z });
+          }
+        for (let y = b.y0; y <= b.y1; y++)
+          for (let x = b.x0; x <= b.x1; x++) {
+            push({ x, y, z: b.z0 - 1 });
+            push({ x, y, z: b.z1 + 1 });
+          }
+        const reached = new Set<string>();
+        while (queue.length > 0) {
+          const c = queue.shift()!;
+          if (goals.includes(`${c.x},${c.y},${c.z}`)) reached.add(`${c.x},${c.y},${c.z}`);
+          for (const [dx, dy, dz] of DIR6) push({ x: c.x + dx, y: c.y + dy, z: c.z + dz });
+        }
+        const unreachable = (cfg.openings ?? []).filter((o) => !reached.has(`${o.coord.x},${o.coord.y},${o.coord.z}`));
+        checks.push(
+          unreachable.length
+            ? fail("door_reachable", `${unreachable.length} opening tak terjangkau`, unreachable.map((o) => ({ coord: o.coord, block: "opening", note: "tidak reachable dari luar" })))
+            : pass("door_reachable", "semua opening reachable"),
+        );
+      }
+    }
   }
 
   // ── no_floating: KONEKTIVITAS (flood-fill 6-arah dari tanah lewat non-air) ──
@@ -278,93 +434,6 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
     checks.push(findings.length ? fail("no_gravity_floating", `${findings.length} blok gravitasi tak tersangga`, findings) : pass("no_gravity_floating", "blok gravitasi tersangga"));
   }
 
-  // ── wall_continuous: perimeter allowedRegion solid, kecuali openings ──
-  if (cfg.checks.includes("wall_continuous")) {
-    const b = cfg.allowedRegion ? normBox(cfg.allowedRegion) : null;
-    if (!b) {
-      checks.push(fail("wall_continuous", "butuh allowedRegion"));
-    } else {
-      const openings = (cfg.openings ?? []).map((o) => ({
-        x: o.coord.x,
-        y0: o.coord.y,
-        y1: o.coord.y + (o.height ?? 2) - 1,
-        z: o.coord.z,
-      }));
-      const findings: VerifyFinding[] = [];
-      for (let y = b.y0; y <= b.y1; y++)
-        for (let z = b.z0; z <= b.z1; z++)
-          for (let x = b.x0; x <= b.x1; x++) {
-            const onPerimeter = x === b.x0 || x === b.x1 || z === b.z0 || z === b.z1;
-            if (!onPerimeter) continue;
-            if (openings.some((o) => o.x === x && o.z === z && y >= o.y0 && y <= o.y1)) continue;
-            const rt = grid.get({ x, y, z }) ?? 0;
-            if (!blocksMovement(reg, rt)) findings.push({ coord: { x, y, z }, block: reg.idOf(rt) ?? "air", note: "bolong di perimeter (tak menghalangi gerak)" });
-          }
-      checks.push(findings.length ? fail("wall_continuous", `${findings.length} bolong di perimeter`, findings) : pass("wall_continuous", "perimeter solid"));
-    }
-  }
-
-  // ── door_reachable: BFS dari luar, celah passable tinggi 2 ──
-  if (cfg.checks.includes("door_reachable")) {
-    const b = cfg.allowedRegion ? normBox(cfg.allowedRegion) : null;
-    if (!b) {
-      checks.push(fail("door_reachable", "butuh allowedRegion"));
-    } else {
-      const volume = (b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1) * (b.z1 - b.z0 + 1);
-      if (volume > LIMITS.MAX_VERIFY_VOLUME) {
-        checks.push({
-          name: "door_reachable",
-          result: "inconclusive",
-          detail: `volume ${volume} > MAX_VERIFY_VOLUME (${LIMITS.MAX_VERIFY_VOLUME}) — persempit allowedRegion fase (per lantai) atau naikkan batas`,
-        });
-      } else {
-        const goals = (cfg.openings ?? []).map((o) => `${o.coord.x},${o.coord.y},${o.coord.z}`);
-        const walkable = (c: Vec3): boolean => {
-          const rt = grid.get(c) ?? 0;
-          const rtUp = grid.get({ x: c.x, y: c.y + 1, z: c.z }) ?? 0;
-          const pass = (r: number): boolean => {
-            if (!blocksMovement(reg, r)) return true;
-            const n = reg.idOf(r) ?? "";
-            return isPlayerOpenable(n); // pintu kayu tertutup/trapdoor/gate: pemain bisa buka
-          };
-          return pass(rt) && pass(rtUp);
-        };
-        const inRegion = (c: Vec3): boolean => c.x >= b.x0 - 1 && c.x <= b.x1 + 1 && c.y >= b.y0 && c.y <= b.y1 && c.z >= b.z0 - 1 && c.z <= b.z1 + 1;
-        const queue: Vec3[] = [];
-        const visited = new Set<string>();
-        const push = (c: Vec3) => {
-          const k = `${c.x},${c.y},${c.z}`;
-          if (!visited.has(k) && inRegion(c) && walkable(c)) {
-            visited.add(k);
-            queue.push(c);
-          }
-        };
-        for (let y = b.y0; y <= b.y1; y++)
-          for (let z = b.z0; z <= b.z1; z++) {
-            push({ x: b.x0 - 1, y, z });
-            push({ x: b.x1 + 1, y, z });
-          }
-        for (let y = b.y0; y <= b.y1; y++)
-          for (let x = b.x0; x <= b.x1; x++) {
-            push({ x, y, z: b.z0 - 1 });
-            push({ x, y, z: b.z1 + 1 });
-          }
-        const reached = new Set<string>();
-        while (queue.length > 0) {
-          const c = queue.shift()!;
-          if (goals.includes(`${c.x},${c.y},${c.z}`)) reached.add(`${c.x},${c.y},${c.z}`);
-          for (const [dx, dy, dz] of DIR6) push({ x: c.x + dx, y: c.y + dy, z: c.z + dz });
-        }
-        const unreachable = (cfg.openings ?? []).filter((o) => !reached.has(`${o.coord.x},${o.coord.y},${o.coord.z}`));
-        checks.push(
-          unreachable.length
-            ? fail("door_reachable", `${unreachable.length} opening tak terjangkau`, unreachable.map((o) => ({ coord: o.coord, block: "opening", note: "tidak reachable dari luar" })))
-            : pass("door_reachable", "semua opening reachable"),
-        );
-      }
-    }
-  }
-
   // ── symmetry: mirror X/Z dengan axis eksplisit (fallback pusat bounds); void = wildcard ──
   if (cfg.checks.includes("symmetry")) {
     const sym = cfg.symmetry ?? {};
@@ -372,7 +441,7 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
     const cells = new Map<string, number>();
     for (const e of grid.entries()) cells.set(`${e.coord.x},${e.coord.y},${e.coord.z}`, e.runtimeId);
     const voidRt = reg.get("minecraft:structure_void")?.runtimeId ?? -1;
-    const b = bounds ? normBox(bounds) : cfg.allowedRegion ? normBox(cfg.allowedRegion) : null;
+    const b = bounds ? normBox(bounds) : regionBox;
     const mirrorX = (x: number): number => (sym.axis?.x !== undefined ? 2 * sym.axis.x - x : b ? b.x0 + b.x1 - x : x);
     const mirrorZ = (z: number): number => (sym.axis?.z !== undefined ? 2 * sym.axis.z - z : b ? b.z0 + b.z1 - z : z);
     const isVoid = (rt: number): boolean => rt === voidRt;
@@ -396,47 +465,5 @@ export function verifyPhase(grid: Grid, reg: BlockRegistry, cfg: PhaseChecks): V
     checks.push(findings.length ? soft(cfg, "symmetry", `${findings.length} sel asimetris`, findings) : pass("symmetry", "simetris"));
   }
 
-  // ── constraints: MAKSUD request user (ditulis orchestrator, bukan agent) ──
-  if (cfg.checks.includes("constraints")) {
-    const c = cfg.constraints;
-    if (!c) {
-      checks.push(fail("constraints", "butuh constraints (ditulis orchestrator, bukan agent)"));
-    } else {
-      // ukur BUILD (extent blok terpasang), bukan box deklarasi grid
-      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-      const levels = new Set<number>();
-      let n = 0;
-      for (const e of grid.entries()) {
-        x0 = Math.min(x0, e.coord.x); x1 = Math.max(x1, e.coord.x);
-        y0 = Math.min(y0, e.coord.y); y1 = Math.max(y1, e.coord.y);
-        z0 = Math.min(z0, e.coord.z); z1 = Math.max(z1, e.coord.z);
-        levels.add(e.coord.y);
-        n++;
-      }
-      const bad: string[] = [];
-      if (n === 0) bad.push("grid kosong");
-      else {
-        const height = y1 - y0 + 1;
-        if (c.minHeight !== undefined && height < c.minHeight) bad.push(`tinggi ${height} < min ${c.minHeight}`);
-        if (c.maxHeight !== undefined && height > c.maxHeight) bad.push(`tinggi ${height} > max ${c.maxHeight}`);
-        if (c.footprint) {
-          const fp = normBox(c.footprint);
-          if (x0 < fp.x0 || x1 > fp.x1 || z0 < fp.z0 || z1 > fp.z1) {
-            bad.push(`extent x${x0}..${x1}, z${z0}..${z1} di luar footprint x${fp.x0}..${fp.x1}, z${fp.z0}..${fp.z1}`);
-          }
-        }
-        if (c.floors !== undefined && levels.size < c.floors) bad.push(`lantai ${levels.size} < ${c.floors} (level-y dengan blok)`);
-        if (c.symmetry) {
-          const sym = cfg.symmetry ?? {};
-          const wantX = c.symmetry === "x" || c.symmetry === "both";
-          const wantZ = c.symmetry === "z" || c.symmetry === "both";
-          if (wantX && !sym.x) bad.push("butuh symmetry.x=true");
-          if (wantZ && !sym.z) bad.push("butuh symmetry.z=true");
-        }
-      }
-      checks.push(bad.length ? fail("constraints", bad.join("; ")) : pass("constraints", "memenuhi constraint user"));
-    }
-  }
-
-  return { ok: checks.every((c) => c.result !== "fail"), checks };
+  return { ok: checks.every((c) => c.result !== "fail" && c.result !== "deferred"), checks };
 }

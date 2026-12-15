@@ -305,6 +305,51 @@ describe("verify: constraints (Manuel #2 — maksud user, bukan konsistensi)", (
   });
 });
 
+describe("verify: checkRegion vs allowedRegion (Manuel #5)", () => {
+  const build = (): Grid => {
+    const g = new Grid();
+    for (let y = 64; y <= 66; y++)
+      for (let x = 1; x <= 3; x++)
+        for (let z = 1; z <= 3; z++) {
+          if (x === 1 || x === 3 || z === 1 || z === 3) g.set({ x, y, z }, 2401);
+        }
+    return g;
+  };
+
+  it("menara inset (1..3) dengan allowedRegion 0..8 → wall_continuous FAIL pesan 'region lebih besar'", () => {
+    const r = verifyPhase(build(), REG, {
+      checks: ["wall_continuous"],
+      allowedRegion: { from: { x: 0, y: 64, z: 0 }, to: { x: 8, y: 66, z: 8 } },
+    });
+    expect(findCheck(r, "wall_continuous").result).toBe("fail");
+    expect(findCheck(r, "wall_continuous").detail).toContain("lebih besar dari bangunan");
+  });
+
+  it("checkRegion = kotak bangunan (1..3) → wall_continuous PASS meski allowedRegion besar", () => {
+    const r = verifyPhase(build(), REG, {
+      checks: ["wall_continuous"],
+      allowedRegion: { from: { x: 0, y: 64, z: 0 }, to: { x: 8, y: 66, z: 8 } },
+      checkRegion: { from: { x: 1, y: 64, z: 1 }, to: { x: 3, y: 66, z: 3 } },
+    });
+    expect(findCheck(r, "wall_continuous").result).toBe("pass");
+  });
+
+  it("diff_whitelist gagal → wall/door DEFERRED (akar dulu), ok=false", () => {
+    const g = build();
+    g.set({ x: 9, y: 64, z: 9 }, 2401); // sel di luar allowedRegion
+    const r = verifyPhase(g, REG, {
+      checks: ["diff_whitelist", "wall_continuous", "door_reachable"],
+      allowedRegion: { from: { x: 0, y: 64, z: 0 }, to: { x: 8, y: 66, z: 8 } },
+      checkRegion: { from: { x: 1, y: 64, z: 1 }, to: { x: 3, y: 66, z: 3 } },
+      openings: [{ coord: { x: 1, y: 65, z: 2 }, height: 2 }],
+    });
+    expect(findCheck(r, "diff_whitelist").result).toBe("fail");
+    expect(findCheck(r, "wall_continuous").result).toBe("deferred");
+    expect(findCheck(r, "door_reachable").result).toBe("deferred");
+    expect(r.ok).toBe(false);
+  });
+});
+
 describe("PhaseChecks shape", () => {
   it("expect dengan rentang terbalik → ditolak di konstruksi", () => {
     const g = grid([[1, 1, 1, SB]]);
