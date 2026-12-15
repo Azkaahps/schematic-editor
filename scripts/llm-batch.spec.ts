@@ -138,7 +138,8 @@ async function runOnce(t: { task: string; constraints: unknown; checkRegion: unk
     return { ok: v.ok, checks: v.checks };
   };
 
-  const messages: any[] = [{ role: "system", content: SYSTEM }, { role: "user", content: t.task }];
+  const site = (t as any).site ?? { x0: 1, x1: 5, z0: 1, z1: 5 };
+  const messages: any[] = [{ role: "system", content: SYSTEM }, { role: "user", content: `${t.task}\n\n(Site: ground y=64; bangunan di dalam kotak x ${site.x0}..${site.x1}, z ${site.z0}..${site.z1}, berdiri di lantai y=64; area diizinkan x 0..8, z 0..8; semua blok di dalam area)` }];
   transcript.push(`TASK: ${t.task}`);
   let turns = 0;
   let verdict = "FAIL";
@@ -200,10 +201,15 @@ it("llm batch (menara)", { timeout: 3600000 }, async () => {
   const tasks = readFileSync(TASK_FILE, "utf8").split("\n").filter((l) => l.trim().length > 0 && !l.trim().startsWith("#")).map((l) => JSON.parse(l));
   const results = [];
   for (let i = 0; i < tasks.length; i++) {
-    const r = await runOnce(tasks[i]!, i + 1);
-    writeFileSync(join(OUT_DIR, `run-${String(i + 1).padStart(2)}.jsonl`), r.transcript.join("\n"));
+    let r: any;
+    try {
+      r = await runOnce(tasks[i]!, i + 1);
+    } catch (e) {
+      r = { idx: i + 1, verdict: "MODEL_ERROR", turns: 0, errors: [(e as Error).message.slice(0, 200)], tokens: 0, task: (tasks[i] as any).task, transcript: [`ERROR: ${(e as Error).message}`] };
+    }
+    writeFileSync(join(OUT_DIR, `run-${String(i + 1).padStart(2, "0")}.jsonl`), r.transcript.join("\n"));
     results.push(r);
-    console.log(`run ${String(i + 1).padStart(2)} | ${r.verdict.padEnd(10)} | turns=${r.turns} | tokens=${r.tokens} | errors=${r.errors.slice(0, 6).join(",") || "-"}`);
+    console.log(`run ${String(i + 1).padStart(2, "0")} | ${r.verdict.padEnd(10)} | turns=${r.turns} | tokens=${r.tokens} | errors=${r.errors.slice(0, 6).join(",") || "-"}`);
   }
   // histogram otomatis
   const hist: Record<string, number> = {};
