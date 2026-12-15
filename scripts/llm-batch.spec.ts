@@ -116,7 +116,7 @@ async function modelCall(messages: unknown[], tools: unknown[]): Promise<any> {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), 240000); // tool-call konteks panjang bisa >90s upstream
+      const timer = setTimeout(() => ac.abort(), 600000); // gateway free tier bisa lambat (37s–5m) — tunggu, jangan abort
       const res = await fetch(`${BASE}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", ...(KEY ? { authorization: `Bearer ${KEY}` } : {}) },
