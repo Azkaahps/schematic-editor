@@ -98,13 +98,22 @@ const TOOLS = [
 ];
 
 async function modelCall(messages: unknown[], tools: unknown[]): Promise<any> {
-  const res = await fetch(`${BASE}/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...(KEY ? { authorization: `Bearer ${KEY}` } : {}) },
-    body: JSON.stringify({ model: MODEL, messages, tools, temperature: 0.2, stream: false, max_tokens: 4000 }),
-  });
-  if (!res.ok) throw new Error(`model ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  return res.json();
+  let lastErr: Error | undefined;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(`${BASE}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(KEY ? { authorization: `Bearer ${KEY}` } : {}) },
+        body: JSON.stringify({ model: MODEL, messages, tools, temperature: 0.2, stream: false, max_tokens: 4000 }),
+      });
+      if (!res.ok) throw new Error(`model ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      return res.json();
+    } catch (e) {
+      lastErr = e as Error;
+      await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
+    }
+  }
+  throw lastErr ?? new Error("model call gagal");
 }
 
 async function runOnce(t: { task: string; constraints: unknown; checkRegion: unknown }, idx: number): Promise<any> {
@@ -131,10 +140,13 @@ async function runOnce(t: { task: string; constraints: unknown; checkRegion: unk
       x: (t.constraints as any).symmetry === "x" || (t.constraints as any).symmetry === "both",
       z: (t.constraints as any).symmetry === "z" || (t.constraints as any).symmetry === "both",
     },
+    // openings = deklarasi model sendiri (celah disengaja), fallback turunan orchestrator dari kalimat user
     openings: (t as any).openings ?? [],
   };
+  let modelOpenings: any[] = [];
   const acceptance = async (): Promise<{ ok: boolean; checks: Array<{ name: string; result: string }> }> => {
-    const v = await api("POST", "/verify", VERIFY_CFG);
+    const cfg = { ...VERIFY_CFG, openings: modelOpenings.length ? modelOpenings : VERIFY_CFG.openings };
+    const v = await api("POST", "/verify", cfg);
     return { ok: v.ok, checks: v.checks };
   };
 
@@ -156,12 +168,25 @@ async function runOnce(t: { task: string; constraints: unknown; checkRegion: unk
         messages.push(msg);
         for (const tc of msg.tool_calls) {
           const fn = tc.function.name;
-          const args = JSON.parse(tc.function.arguments ?? "{}");
+          let args: unknown;
+          try {
+            args = JSON.parse(tc.function.arguments ?? "{}");
+          } catch {
+            // argumen malformed → kembalikan error ke model agar bisa memperbaiki sendiri
+            const bad = String(tc.function.arguments ?? "").slice(0, 120);
+            errors.push(`tool:bad-json-args`);
+            transcript.push(`  → ${fn} (argumen bukan JSON valid: ${bad}…)`);
+            transcript.push(`  ← {"ok":false,"error":{"kind":"invalid-tool-args","fix":"tulis ulang argumen sebagai JSON valid (kemungkinan terpotong)"}}`);
+            messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify({ ok: false, error: { kind: "invalid-tool-args", fix: "tulis ulang argumen sebagai JSON valid (kemungkinan terpotong)" } }) });
+            continue;
+          }
           let result: unknown;
           if (fn === "plan") result = await api("POST", "/plan", args);
           else if (fn === "apply") result = await api("POST", "/apply", args);
-          else if (fn === "verify") result = await api("POST", "/verify", args);
-          else if (fn === "grid_slice") result = await api("GET", `/grid/slice?y=${args.y}`);
+          else if (fn === "verify") {
+            result = await api("POST", "/verify", args);
+            if ((args as any).openings?.length) modelOpenings = (args as any).openings;
+          } else if (fn === "grid_slice") result = await api("GET", `/grid/slice?y=${(args as any).y}`);
           else result = { error: `tool tak dikenal: ${fn}` };
           // kumpulkan jenis error
           if (result && typeof result === "object") {

@@ -1,0 +1,103 @@
+{
+  "model": "hb/deepseek-v4-flash:free",
+  "runs": 10,
+  "pass": 1,
+  "turnLimit": 0,
+  "modelStop": 5,
+  "avgTurns": "2.9",
+  "maxTurns": 7,
+  "totalTokens": 375170,
+  "errorHistogram": {
+    "verify:wall_continuous": 1,
+    "verify:constraints": 2,
+    "fetch failed": 2,
+    "Unterminated string in JSON at position 428 (line 1 column 429)": 1,
+    "Unexpected end of JSON input": 1
+  },
+  "perRun": [
+    {
+      "run": 1,
+      "verdict": "MODEL_STOP",
+      "turns": 7,
+      "tokens": 100165,
+      "errors": [
+        "verify:wall_continuous"
+      ]
+    },
+    {
+      "run": 2,
+      "verdict": "PASS",
+      "turns": 3,
+      "tokens": 47046,
+      "errors": []
+    },
+    {
+      "run": 3,
+      "verdict": "MODEL_STOP",
+      "turns": 5,
+      "tokens": 56693,
+      "errors": [
+        "verify:constraints"
+      ]
+    },
+    {
+      "run": 4,
+      "verdict": "MODEL_ERROR",
+      "turns": 0,
+      "tokens": 0,
+      "errors": [
+        "fetch failed"
+      ]
+    },
+    {
+      "run": 5,
+      "verdict": "MODEL_STOP",
+      "turns": 5,
+      "tokens": 67335,
+      "errors": []
+    },
+    {
+      "run": 6,
+      "verdict": "MODEL_ERROR",
+      "turns": 0,
+      "tokens": 0,
+      "errors": [
+        "Unterminated string in JSON at position 428 (line 1 column 429)"
+      ]
+    },
+    {
+      "run": 7,
+      "verdict": "MODEL_ERROR",
+      "turns": 0,
+      "tokens": 0,
+      "errors": [
+        "Unexpected end of JSON input"
+      ]
+    },
+    {
+      "run": 8,
+      "verdict": "MODEL_STOP",
+      "turns": 5,
+      "tokens": 52595,
+      "errors": [
+        "verify:constraints"
+      ]
+    },
+    {
+      "run": 9,
+      "verdict": "MODEL_STOP",
+      "turns": 4,
+      "tokens": 51336,
+      "errors": []
+    },
+    {
+      "run": 10,
+      "verdict": "MODEL_ERROR",
+      "turns": 0,
+      "tokens": 0,
+      "errors": [
+        "fetch failed"
+      ]
+    }
+  ]
+}
