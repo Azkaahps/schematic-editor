@@ -147,6 +147,26 @@ describe("importer: Bedrock .mcstructure (uncompressed NBT)", () => {
   });
 });
 
+describe("importer: export .schem v3 (round-trip)", () => {
+  it("export → import → placement identik (round-trip bersih)", async () => {
+    const { exportSchematicV3 } = await import("../../src/importer/export");
+    const cells = [
+      { coord: { x: 3, y: 64, z: 5 }, runtimeId: rt("minecraft:stone") },
+      { coord: { x: 4, y: 64, z: 5 }, runtimeId: rt("minecraft:oak_planks") },
+      { coord: { x: 3, y: 65, z: 5 }, runtimeId: rt("minecraft:stone") },
+    ];
+    const buf = exportSchematicV3(cells as any, REG, { offset: { x: 3, y: 64, z: 5 } });
+    const r = await importSchematic(buf, REG);
+    expect(r.format).toBe("sponge-v3");
+    expect(r.size).toEqual({ x: 2, y: 2, z: 1 });
+    expect(r.placements.length).toBe(3);
+    const sorted = [...r.placements].sort((a, b) => a.coord.x - b.coord.x || a.coord.y - b.coord.y);
+    expect(sorted[0]).toEqual({ coord: { x: 3, y: 64, z: 5 }, runtimeId: rt("minecraft:stone") });
+    expect(sorted[1]).toEqual({ coord: { x: 3, y: 65, z: 5 }, runtimeId: rt("minecraft:stone") });
+    expect(sorted[2]).toEqual({ coord: { x: 4, y: 64, z: 5 }, runtimeId: rt("minecraft:oak_planks") });
+  });
+});
+
 describe("importer: deteksi & kesalahan", () => {
   it("root tak dikenal → error format", async () => {
     const buf = buildNbtFixture("StrukturMisterius", nb.comp({ x: nb.int(1) }));
