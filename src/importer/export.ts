@@ -2,8 +2,8 @@
  * export — tulis grid → Sponge .schem v3 (varint BlockData) untuk round-trip
  * importer→editor→exporter. Palette dibangun dari blok yang terpakai.
  */
-import * as nbt from "prismarine-nbt";
-import { gzipSync } from "node:zlib";
+import { writeNbtRoot, type RawTag } from "./nbt-write";
+import { gzip } from "./gzip";
 import type { BlockRegistry, Vec3 } from "../executor/types";
 
 /** VarInt Minecraft (LEB128 7-bit). */
@@ -24,7 +24,7 @@ export interface ExportOptions {
 }
 
 /** grid.entries() → .schem v3 (gzip). Pallete urut pertama-ditemui; air index 0. */
-export function exportSchematicV3(entries: Array<{ coord: Vec3; runtimeId: number }>, registry: BlockRegistry, opts: ExportOptions = {}): Uint8Array {
+export async function exportSchematicV3(entries: Array<{ coord: Vec3; runtimeId: number }>, registry: BlockRegistry, opts: ExportOptions = {}): Promise<Uint8Array> {
   const idOf = (rt: number): string => registry.idOf(rt) ?? "minecraft:air";
 
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
@@ -66,19 +66,15 @@ export function exportSchematicV3(entries: Array<{ coord: Vec3; runtimeId: numbe
         varints.push(...writeVarInt(idx));
       }
 
-  const root = {
-    name: "Schematic",
-    type: "compound",
-    value: {
-      Version: { type: "int", value: 3 },
-      DataVersion: { type: "int", value: 3953 },
-      Width: { type: "int", value: w },
-      Height: { type: "int", value: h },
-      Length: { type: "int", value: l },
-      Offset: { type: "intArray", value: [off.x, off.y, off.z] },
-      Palette: { type: "list", value: { type: "compound", value: palette } },
-      BlockData: { type: "byteArray", value: new Uint8Array(varints) },
-    },
+  const root: Record<string, RawTag> = {
+    Version: { type: "int", value: 3 },
+    DataVersion: { type: "int", value: 3953 },
+    Width: { type: "int", value: w },
+    Height: { type: "int", value: h },
+    Length: { type: "int", value: l },
+    Offset: { type: "intArray", value: [off.x, off.y, off.z] },
+    Palette: { type: "list", value: { type: "compound", value: palette } },
+    BlockData: { type: "byteArray", value: new Uint8Array(varints) },
   };
-  return gzipSync(nbt.writeUncompressed(root as any));
+  return gzip(writeNbtRoot("Schematic", root));
 }

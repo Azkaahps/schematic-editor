@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor Schematic — LOST CITADEL</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #0b0e14; color: #d7dce5; }
+  #bar { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: #131820; border-bottom: 1px solid #232a38; flex-wrap: wrap; }
+  h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: 0.2px; }
+  #status { color: #8fa3bd; font-size: 13px; flex: 1; min-width: 240px; }
+  #stats { font-variant-numeric: tabular-nums; font-size: 13px; color: #b9c6d8; background: #0b0e14; border: 1px solid #232a38; border-radius: 6px; padding: 5px 9px; }
+  #export { background: #3b82f6; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; font-size: 13px; cursor: pointer; }
+  #export:hover { background: #2f6fe0; }
+  label.file { background: #1d2530; border: 1px solid #2c3547; color: #d7dce5; border-radius: 6px; padding: 7px 12px; font-size: 13px; cursor: pointer; }
+  #file { display: none; }
+  #view { position: fixed; inset: 44px 0 0 0; }
+</style>
+</head>
+<body>
+  <div id="bar">
+    <h1>Editor Schematic</h1>
+    <span id="status">Memuat…</span>
+    <label class="file" for="file">Buka berkas (.schem/.schematic/.litematic/.mcstructure)</label>
+    <input type="file" id="file" accept=".schem,.schematic,.litematic,.mcstructure,.nbt">
+    <button id="export">Export .schem</button>
+    <span id="stats">—</span>
+  </div>
+  <div id="view"></div>
+  <script type="module" src="./app.bundle.js"></script>
+</body>
+</html>

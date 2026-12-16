@@ -4,8 +4,9 @@
  * Litematica .litematic (bitpacked), Bedrock .mcstructure (uncompressed NBT).
  * bulkSet: TIDAK ada set per-sel / rev / bounds per sel — 1M blok ~0,9 s.
  */
-import * as nbt from "prismarine-nbt";
-import { gzipSync, gunzipSync } from "node:zlib";
+import { parseNbt } from "./nbt-read";
+import { writeNbtRoot, type RawTag } from "./nbt-write";
+import { gunzip, gzip } from "./gzip";
 import type { BlockRegistry, Vec3 } from "../executor/types";
 import { ALIASES } from "./aliases";
 
@@ -22,11 +23,10 @@ export interface ImportResult {
 
 const isGzip = (b: Uint8Array): boolean => b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
 
-/** Baca + parse NBT: decompress kalau gzip, lalu parseUncompressed (prismarine parse() tidak auto-gunzip). */
+/** Baca + parse NBT: decompress kalau gzip, lalu parseNbt (parser sendiri, browser-clean). */
 async function parseRoot(buf: Uint8Array): Promise<{ name: string; value: any }> {
-  const raw = isGzip(buf) ? gunzipSync(buf) : buf;
-  const p = await nbt.parseUncompressed(raw as any); // NBT langsung {name, value}
-  return { name: p.name, value: nbt.simplify(p as any) };
+  const raw = isGzip(buf) ? await gunzip(buf) : buf;
+  return parseNbt(raw);
 }
 
 const asInt = (v: any): number => (typeof v === "number" ? Math.trunc(v) : 0);
@@ -239,8 +239,8 @@ export const nb = {
   list: (v: Array<Record<string, unknown>>) => ({ type: "list" as const, value: { type: "compound" as const, value: v } }),
 };
 
-/** Builder fixture untuk tes: root NBT {name, type:'compound', value}. */
-export function buildNbtFixture(name: string, value: { type: "compound"; value: unknown }, gzip = true): Uint8Array {
-  const buf = nbt.writeUncompressed({ name, ...value } as any);
-  return gzip ? gzipSync(buf) : buf;
+/** Builder fixture untuk tes: root NBT {name, type:'compound', value} — writer sendiri. */
+export async function buildNbtFixture(name: string, value: { type: "compound"; value: unknown }, gzipIt = true): Promise<Uint8Array> {
+  const buf = writeNbtRoot(name, value.value as Record<string, RawTag>);
+  return gzipIt ? gzip(buf) : buf;
 }

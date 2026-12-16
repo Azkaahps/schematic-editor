@@ -3,15 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Minecraft schematic editor + AI agent (Hermes) — executor core",
+  "description": "Minecraft schematic editor + AI agent (Hermes) \u2014 executor core",
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:web": "esbuild web/app.ts --bundle --format=esm --loader:.json=json --external:node:fs --external:node:zlib --external:zlib --external:assert --external:events --external:stream --external:util --external:buffer --external:path --outfile=web/app.bundle.js --minify --log-level=warning"
   },
   "dependencies": {
     "@types/three": "^0.187.0",
-    "prismarine-nbt": "^2.8.0",
     "three": "^0.187.0",
     "zod": "^3.24.0"
   },
@@ -19,6 +19,7 @@
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
     "@types/node": "^22.10.0",
+    "esbuild": "^0.28.2",
     "fast-check": "^3.23.0",
     "minecraft-data": "^3.120.0",
     "typescript": "^5.7.0",

@@ -144,3 +144,34 @@ infra 8 (stall 90s — diperbaiki timeout 600s → 0 infra di batch dinding).
   constraints → wall_continuous → door_reachable diperbaiki berurutan.
 
 ## Status tes: 198/198 hijau + tsc bersih (30 tes baru orchestrator/agentloop).
+
+# LANGKAH 9 — RENDERER + IMPORTER (SELESAI)
+## Grid.bulkSet (core perf)
+- bounds sekali + rekey sekali (UNION existing, bukan replace) + insert batch + rev SATU.
+- Benchmark: 1M sel = 868 ms (per-sel 21,9 s = 23x lebih cepat) — tes benchmark di
+  tests/executor/grid-bulk.test.ts.
+
+## Importer (src/importer/, browser-clean, TANPA prismarine-nbt)
+- nbt-read.ts + nbt-write.ts: parser/writer NBT minimal sendiri (big-endian,
+  compound/list/string/byte/int/long arrays) — prismarine-nbt bergantung node
+  builtins (zlib/assert) yang gagal di bundle browser; diganti sendiri + gzip via
+  CompressionStream/DecompressionStream (Node 18+ juga).
+- Format: Sponge .schem v2 (byte per blok) & v3 (varint), MCEdit .schematic
+  (legacy id → tabel 32 id umum), Litematica .litematic (bitpacked LSB-first,
+  longArray simplify = [high,low] pasangan!), Bedrock .mcstructure (uncompressed,
+  urut x,z,y). Alias grass→short_grass (bukan void); unknown → structure_void +
+  tercatat.
+- exportSchematicV3: round-trip bersih (tes).
+- 10 tes importer + 7 bulk + 5 mesher = 22 hijau.
+
+## Renderer (web/)
+- web/mesher.ts: culling wajah ekspos MURNI (tetangga tidak solid → wajah) +
+  palet warna; 5 tes.
+- web/app.ts + index.html: three.js, OrbitControls, file input 5 format, export
+  .schem v3 download, stats DOM (#stats), status DOM (#status), demo menara.
+- Build: npm run build:web (esbuild) → web/app.bundle.js 3.7MB (three+registry).
+- VERIFIKASI DOM (tanpa vision): preview pane desktop render file:// — status
+  "Demo menara dimuat", stats "blok: 169 | wajah: 358 | render: 10 ms".
+  Catatan: browser daemon (browser_exec) blokir bundle >2MB; file:// + pane
+  desktop jalan. computer_use tanpa display (headless) — screenshot desktop
+  tidak tersedia, DOM adalah bukti.

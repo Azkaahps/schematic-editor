@@ -18,7 +18,7 @@ const rt = (name: string): number => REG.get(name)!.runtimeId;
 
 describe("importer: Sponge .schem", () => {
   it("v2 (byte per blok) + Offset diterapkan", async () => {
-    const buf = buildNbtFixture("Schematic", nb.comp({
+    const buf = await buildNbtFixture("Schematic", nb.comp({
       Version: nb.int(2),
       Width: nb.int(2),
       Height: nb.int(2),
@@ -40,7 +40,7 @@ describe("importer: Sponge .schem", () => {
 
   it("v3 (varint BlockData) + alias grass→short_grass", async () => {
     // palette: air(0), grass(1) → alias short_grass
-    const buf = buildNbtFixture("Schematic", nb.comp({
+    const buf = await buildNbtFixture("Schematic", nb.comp({
       Version: nb.int(3),
       Width: nb.int(2),
       Height: nb.int(1),
@@ -57,7 +57,7 @@ describe("importer: Sponge .schem", () => {
   });
 
   it("blok tak dikenal → structure_void + tercatat unknown (bukan crash)", async () => {
-    const buf = buildNbtFixture("Schematic", nb.comp({
+    const buf = await buildNbtFixture("Schematic", nb.comp({
       Version: nb.int(2),
       Width: nb.int(1),
       Height: nb.int(1),
@@ -74,7 +74,7 @@ describe("importer: Sponge .schem", () => {
 
 describe("importer: MCEdit .schematic (legacy id)", () => {
   it("Width/Height/Length + Blocks (numeric id) → nama", async () => {
-    const buf = buildNbtFixture("Schematic", nb.comp({
+    const buf = await buildNbtFixture("Schematic", nb.comp({
       Width: nb.int(2),
       Height: nb.int(1),
       Length: nb.int(2),
@@ -93,7 +93,7 @@ describe("importer: Litematica .litematic (bitpacked)", () => {
   it("Region: Position+Size+Palette+BlockStates LSB-first", async () => {
     // palette [stone, air, planks] → bits = ceil(log2(3)) = 2
     // sel 4 (2x1x2): indices [0,2,0,2] → longs: 0 | 2<<2 | 0<<4 | 2<<6 = 136
-    const buf = buildNbtFixture("Litematic", nb.comp({
+    const buf = await buildNbtFixture("Litematic", nb.comp({
       Regions: nb.comp({
         r1: nb.comp({
           Position: nb.ints([5, 60, 7]),
@@ -117,7 +117,7 @@ describe("importer: Litematica .litematic (bitpacked)", () => {
 
 describe("importer: Bedrock .mcstructure (uncompressed NBT)", () => {
   it("palette + block_indices urut x,z,y + origin", async () => {
-    const buf = buildNbtFixture("minecraft:structure", nb.comp({
+    const buf = await buildNbtFixture("minecraft:structure", nb.comp({
       size: nb.ints([2, 2, 2]),
       structure_world_origin: nb.ints([100, 63, 200]),
       palette: nb.comp({
@@ -155,7 +155,7 @@ describe("importer: export .schem v3 (round-trip)", () => {
       { coord: { x: 4, y: 64, z: 5 }, runtimeId: rt("minecraft:oak_planks") },
       { coord: { x: 3, y: 65, z: 5 }, runtimeId: rt("minecraft:stone") },
     ];
-    const buf = exportSchematicV3(cells as any, REG, { offset: { x: 3, y: 64, z: 5 } });
+    const buf = await exportSchematicV3(cells as any, REG, { offset: { x: 3, y: 64, z: 5 } });
     const r = await importSchematic(buf, REG);
     expect(r.format).toBe("sponge-v3");
     expect(r.size).toEqual({ x: 2, y: 2, z: 1 });
@@ -169,13 +169,13 @@ describe("importer: export .schem v3 (round-trip)", () => {
 
 describe("importer: deteksi & kesalahan", () => {
   it("root tak dikenal → error format", async () => {
-    const buf = buildNbtFixture("StrukturMisterius", nb.comp({ x: nb.int(1) }));
+    const buf = await buildNbtFixture("StrukturMisterius", nb.comp({ x: nb.int(1) }));
     await expect(importSchematic(buf, REG)).rejects.toThrow("format tak dikenal");
   });
 
   it("gzip vs polos keduanya terbaca", async () => {
-    const gz = buildNbtFixture("Schematic", nb.comp({ Version: nb.int(2), Width: nb.int(1), Height: nb.int(1), Length: nb.int(1), Palette: nb.list([{ name: nb.str("minecraft:stone") }]), BlockData: nb.bytes([0]) }), true);
-    const plain = buildNbtFixture("Schematic", nb.comp({ Version: nb.int(2), Width: nb.int(1), Height: nb.int(1), Length: nb.int(1), Palette: nb.list([{ name: nb.str("minecraft:stone") }]), BlockData: nb.bytes([0]) }), false);
+    const gz = await buildNbtFixture("Schematic", nb.comp({ Version: nb.int(2), Width: nb.int(1), Height: nb.int(1), Length: nb.int(1), Palette: nb.list([{ name: nb.str("minecraft:stone") }]), BlockData: nb.bytes([0]) }), true);
+    const plain = await buildNbtFixture("Schematic", nb.comp({ Version: nb.int(2), Width: nb.int(1), Height: nb.int(1), Length: nb.int(1), Palette: nb.list([{ name: nb.str("minecraft:stone") }]), BlockData: nb.bytes([0]) }), false);
     const a = await importSchematic(gz, REG);
     const b = await importSchematic(plain, REG);
     expect(a.format).toBe("sponge-v2");
