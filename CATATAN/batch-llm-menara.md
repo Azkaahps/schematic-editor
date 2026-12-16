@@ -175,3 +175,19 @@ infra 8 (stall 90s — diperbaiki timeout 600s → 0 infra di batch dinding).
   Catatan: browser daemon (browser_exec) blokir bundle >2MB; file:// + pane
   desktop jalan. computer_use tanpa display (headless) — screenshot desktop
   tidak tersedia, DOM adalah bukti.
+
+# LANGKAH 10 — CHAOS CLI (SELESAI)
+## scripts/chaos-cli.spec.ts (npm run chaos; env CHAOS_SCEN/OPS/FUZZ/SEED)
+- Server fresh per skenario; ops acak 7 tipe (strictObject Zod — walls TANPA mode,
+  place TANPA from/to — key ekstra = invalid-plan; ini pelajaran generator).
+- Invariants per apply: rev monoton (implisit), fold(oplog) == /grid/blocks
+  (event sourcing), idempotency replay (497×), guard stale (25/25 tertangkap
+  guard-mismatch di plan / touched-region-changed di apply), fuzz payload
+  malformed (3000 request) — TIDAK PERNAH 5xx/HTML.
+- Hasil final: 25 skenario, 497 replay, 25 guard, 0 invariant break, 3
+  degenerate-shape (rejeksi sah: walls 1x1 dsb).
+
+## BUG SERVER #2 ditemukan chaos (selain /verify crash):
+- JSON.parse gagal (body malformed/null) → catch umum server = 500 internal.
+  Fix: SyntaxError → 400 invalid-json; body null di /note & /plan/diff → guard
+  objek + 400. Tes regresi 400 invalid-json. (Dari fuzz: '', '{"a":', null, dsb.)

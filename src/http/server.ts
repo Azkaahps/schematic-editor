@@ -214,8 +214,8 @@ export function createHttpHandler(opts: ServerOptions): (req: IncomingMessage, r
 
       // ── POST /note (APPEND-ONLY ke CATATAN.md, path TETAP) ──
       if (method === "POST" && path === "/note") {
-        const body = JSON.parse(await readBody(req)) as { content?: string };
-        if (!body.content || body.content.length > 4000) {
+        const body = JSON.parse(await readBody(req)) as { content?: string } | null;
+        if (!body || typeof body !== "object" || !body.content || body.content.length > 4000) {
           json(res, 422, { ok: false, error: { kind: "invalid-note", message: "note butuh content (maks 4000)", fix: "kirim {content}" } });
           return;
         }
@@ -226,7 +226,11 @@ export function createHttpHandler(opts: ServerOptions): (req: IncomingMessage, r
 
       // ── POST /plan/diff (ringkasan yang bisa dibandingkan agent dgn niatnya) ──
       if (method === "POST" && path === "/plan/diff") {
-        const body = JSON.parse(await readBody(req)) as { planId?: string };
+        const body = JSON.parse(await readBody(req)) as { planId?: string } | null;
+        if (!body || typeof body !== "object") {
+          json(res, 400, { ok: false, error: { kind: "invalid-json", message: "body harus objek JSON {planId}", fix: FIX_HINT["invalid-json"] } });
+          return;
+        }
         const cached = body.planId ? session.planCache.get(body.planId) : undefined;
         if (!cached) {
           json(res, 404, { ok: false, error: { kind: "unknown-plan", message: "planId tidak dikenal", fix: FIX_HINT["unknown-plan"] } });
@@ -239,6 +243,11 @@ export function createHttpHandler(opts: ServerOptions): (req: IncomingMessage, r
 
       json(res, 404, { ok: false, error: { kind: "unknown-endpoint", message: `${method} ${path}`, fix: FIX_HINT["unknown-endpoint"] } });
     } catch (e) {
+      // JSON.parse gagal = request malformed (400), BUKAN bug server (500)
+      if (e instanceof SyntaxError) {
+        json(res, 400, { ok: false, error: { kind: "invalid-json", message: (e as Error).message.slice(0, 120), fix: FIX_HINT["invalid-json"] } });
+        return;
+      }
       json(res, 500, { ok: false, error: { kind: "internal", message: (e as Error).message, fix: "laporkan ke orchestrator dengan transkrip request" } });
     }
   };

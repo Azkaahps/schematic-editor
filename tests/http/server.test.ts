@@ -160,7 +160,18 @@ describe("HTTP tipis (langkah 6): kontrak tool agent", () => {
     expect(Array.isArray(json.checks)).toBe(true);
   });
 
-  it("/verify: payload malformed (footprint tanpa from/to) → 422 invalid-verify, BUKAN internal crash (temuan batch LLM)", async () => {
+    it("JSON.parse gagal (body bukan JSON) → 400 invalid-json, BUKAN 500 internal (temuan chaos CLI)", async () => {
+    const res = await fetch(`http://127.0.0.1:${port}/plan`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-build-token": TOKEN },
+      body: "not-json-{", // body MENTAH, bukan stringified
+    });
+    const json = await res.json();
+    expect(res.status).toBe(400);
+    expect(json.error.kind).toBe("invalid-json");
+  });
+
+it("/verify: payload malformed (footprint tanpa from/to) → 422 invalid-verify, BUKAN internal crash (temuan batch LLM)", async () => {
     const { status, json } = await call("POST", "/verify", {
       checks: ["constraints"],
       constraints: { minHeight: 12, footprint: { from: { x: 0 } } },
