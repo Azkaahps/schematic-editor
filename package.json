@@ -10,6 +10,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@types/three": "^0.187.0",
+    "prismarine-nbt": "^2.8.0",
+    "three": "^0.187.0",
     "zod": "^3.24.0"
   },
   "devDependencies": {

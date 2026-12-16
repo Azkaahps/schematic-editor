@@ -81,7 +81,6 @@ export interface GridEvent {
 
 const chunkStr = (cx: number, cy: number, cz: number): string => `${cx},${cy},${cz}`;
 const chunkOf = (c: Vec3): [number, number, number] => [Math.floor(c.x / CHUNK), Math.floor(c.y / CHUNK), Math.floor(c.z / CHUNK)];
-
 export class Grid {
   rev = 0;
 
@@ -182,12 +181,59 @@ export class Grid {
     this.rev++;
   }
 
-  private growTo(c: Vec3): void {
+  /**
+   * bulkSet — load MASSAL (importer .schem/litematic; 1M blok wajib batch):
+   * bounds dihitung SEKALI, rekey SEKALI (kalau perlu), insert batch, rev SATU.
+   * Air diabaikan; duplikat ditimpa. Tanpa rev/bounds/hash per sel.
+   */
+  bulkSet(cells: Array<{ coord: Vec3; runtimeId: number }>): void {
+    if (cells.length === 0) return;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const c of cells) {
+      if (c.runtimeId === AIR_RUNTIME_ID) continue;
+      if (c.coord.x < x0) x0 = c.coord.x;
+      if (c.coord.x > x1) x1 = c.coord.x;
+      if (c.coord.y < y0) y0 = c.coord.y;
+      if (c.coord.y > y1) y1 = c.coord.y;
+      if (c.coord.z < z0) z0 = c.coord.z;
+      if (c.coord.z > z1) z1 = c.coord.z;
+    }
+    if (x1 < x0) return; // semua air
+    const cellsBox: Box = { from: { x: x0, y: y0, z: z0 }, to: { x: x1, y: y1, z: z1 } };
+
+    if (this.bx1 < this.bx0) {
+      this.resetBounds(cellsBox);
+    } else if (x0 < this.bx0 || x1 > this.bx1 || y0 < this.by0 || y1 > this.by1 || z0 < this.bz0 || z1 > this.bz1) {
+      // merged = UNION bounds existing + data baru (bukan replace!)
+      this.rekeyTo({
+        from: { x: Math.min(x0, this.bx0), y: Math.min(y0, this.by0), z: Math.min(z0, this.bz0) },
+        to: { x: Math.max(x1, this.bx1), y: Math.max(y1, this.by1), z: Math.max(z1, this.bz1) },
+      });
+    }
+
+    let changed = false;
+    for (const c of cells) {
+      if (c.runtimeId === AIR_RUNTIME_ID) continue;
+      const key = this.keyOf(c.coord);
+      if (this.blocks.get(key) === c.runtimeId) continue;
+      this.blocks.set(key, c.runtimeId);
+      const [cx, cy, cz] = chunkOf(c.coord);
+      const ck = chunkStr(cx, cy, cz);
+      let cm = this.chunks.get(ck);
+      if (!cm) {
+        cm = new Map();
+        this.chunks.set(ck, cm);
+      }
+      cm.set(key, c.runtimeId);
+      this.dirty.add(ck);
+      changed = true;
+    }
+    if (changed) this.rev++;
+  }
+
+  private rekeyTo(next: Box): void {
     const old = { bx0: this.bx0, by0: this.by0, bz0: this.bz0, bx1: this.bx1, by1: this.by1, bz1: this.bz1 };
-    this.resetBounds({
-      from: { x: Math.min(this.bx0, c.x), y: Math.min(this.by0, c.y), z: Math.min(this.bz0, c.z) },
-      to: { x: Math.max(this.bx1, c.x), y: Math.max(this.by1, c.y), z: Math.max(this.bz1, c.z) },
-    });
+    this.resetBounds(next);
     // rekey: decode dengan parameter lama, encode dengan baru
     const newBlocks = new Map<number, number>();
     const newChunks = new Map<string, Map<number, number>>();
@@ -214,6 +260,13 @@ export class Grid {
     this.chunks = newChunks;
     this.chunkHashCache.clear();
     this.dirty = new Set([...newChunks.keys()]);
+  }
+
+  private growTo(c: Vec3): void {
+    this.rekeyTo({
+      from: { x: Math.min(this.bx0, c.x), y: Math.min(this.by0, c.y), z: Math.min(this.bz0, c.z) },
+      to: { x: Math.max(this.bx1, c.x), y: Math.max(this.by1, c.y), z: Math.max(this.bz1, c.z) },
+    });
   }
 
   /** Hash region: hash atas hash chunk yang beririsan, chunk terurut (cx,cy,cz). */
@@ -277,6 +330,24 @@ export class Grid {
     this.dirty.delete(ck);
     return hash;
   }
+}
+
+/** chunk 32³ sebuah koordinat — dipakai importer/renderer (chunked Uint32Array). */
+export function chunkOfCoord(c: Vec3): [number, number, number] {
+  return [Math.floor(c.x / CHUNK), Math.floor(c.y / CHUNK), Math.floor(c.z / CHUNK)];
+}
+
+/** key terpaket (integer) untuk bounds tertentu — dipakai importer sebelum grid punya bounds. */
+export function packKey(bounds: Box, c: Vec3): number {
+  const x0 = Math.min(bounds.from.x, bounds.to.x);
+  const x1 = Math.max(bounds.from.x, bounds.to.x);
+  const y0 = Math.min(bounds.from.y, bounds.to.y);
+  const y1 = Math.max(bounds.from.y, bounds.to.y);
+  const z0 = Math.min(bounds.from.z, bounds.to.z);
+  const z1 = Math.max(bounds.from.z, bounds.to.z);
+  const sx = x1 - x0 + 1;
+  const sy = y1 - y0 + 1;
+  return (c.x - x0) + (c.y - y0) * sx + (c.z - z0) * sx * sy;
 }
 
 /** Replay event sourcing: fold daftar event → Grid (blok via registry; bounds boleh diberikan). */
