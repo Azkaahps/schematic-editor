@@ -51,10 +51,10 @@ describe("orchestrator: deriveExpect (Manuel #3)", () => {
 });
 
 // ── Loop state machine (langkah 8: parameter dari data batch LLM) ──
-const S0: LoopState = { turns: 0, lastDominant: null, repeats: 0, lastFingerprint: null, sameProgress: 0, pushBacksUsed: 0, action: null };
+const S0: LoopState = { turns: 0, lastDominant: null, repeats: 0, lastFingerprint: null, sameProgress: 0, pushBacksUsed: 0, action: null, lastRev: -1 };
 type VChk = VerifyResult["checks"][number];
 const CHK = (name: string, result: string, detail: string): VChk => ({ name, result, detail } as unknown as VChk);
-const mkEv = (kind: "tool" | "stop", checks: VChk[], ok: boolean, fp: string, errorKinds: string[] = []): LoopTurnEvent => ({ kind, errorKinds, acceptanceOk: ok, acceptance: { checks, ok } as VerifyResult, fingerprint: fp });
+const mkEv = (kind: "tool" | "stop", checks: VChk[], ok: boolean, fp: string, errorKinds: string[] = [], rev = 0): LoopTurnEvent => ({ kind, errorKinds, acceptanceOk: ok, acceptance: { checks, ok } as VerifyResult, fingerprint: fp, rev });
 const acc = (name: string, ok: boolean, fp = "c"): LoopTurnEvent => mkEv("tool", [CHK(name, ok ? "pass" : "fail", ok ? "ok" : "buruk")], ok, fp);
 const stopEv = (fp: string, ok: boolean): LoopTurnEvent => mkEv("stop", [CHK("constraints", ok ? "pass" : "fail", "d")], ok, fp);
 
@@ -107,6 +107,22 @@ describe("orchestrator: stepLoop (dari data 30 run)", () => {
     s = stepLoop(s, { ...acc("c", false, "f2b"), errorKinds: ["acc:wall_continuous"] }, CFG);
     expect(s.action).toBe("tool");
     expect(s.repeats).toBe(2);
+  });
+
+  it("rev NAIK (masih membangun) → fingerprint sama TIDAK memicu halt — detector tanpa rev membunuh run sehat", () => {
+    let s = stepLoop(S0, { ...acc("c", false, "f1"), errorKinds: ["acc:constraints"], rev: 1 }, CFG);
+    s = stepLoop(s, { ...acc("c", false, "f2"), errorKinds: ["acc:constraints"], rev: 2 }, CFG);
+    s = stepLoop(s, { ...acc("c", false, "f3"), errorKinds: ["acc:constraints"], rev: 3 }, CFG);
+    s = stepLoop(s, { ...acc("c", false, "f4"), errorKinds: ["acc:constraints"], rev: 4 }, CFG);
+    expect(s.action).toBe("tool"); // rev naik tiap turn = progress, bukan macet
+  });
+
+  it("rev DIAM + fingerprint sama 3x beruntun → halt_loop (macet sungguhan)", () => {
+    let s = stepLoop(S0, { ...acc("c", false, "f1"), errorKinds: ["acc:constraints"], rev: 1 }, CFG);
+    s = stepLoop(s, { ...acc("c", false, "f2"), errorKinds: ["acc:constraints"], rev: 1 }, CFG); // rev diam
+    s = stepLoop(s, { ...acc("c", false, "f3"), errorKinds: ["acc:constraints"], rev: 1 }, CFG);
+    s = stepLoop(s, { ...acc("c", false, "f4"), errorKinds: ["acc:constraints"], rev: 1 }, CFG);
+    expect(s.action).toBe("halt_loop");
   });
 
   it("turns mencapai maxTurns → halt_turns", () => {

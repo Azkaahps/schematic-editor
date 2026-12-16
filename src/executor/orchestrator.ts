@@ -85,6 +85,8 @@ export interface LoopState {
   sameProgress: number;
   pushBacksUsed: number;
   action: LoopAction | null;
+  /** grid rev pada turn terakhir — progress detector. */
+  lastRev: number;
 }
 
 export interface LoopTurnEvent {
@@ -94,6 +96,9 @@ export interface LoopTurnEvent {
   acceptance: VerifyResult;
   /** identitas hasil acceptance (checks+result) — deteksi progress. */
   fingerprint: string;
+  /** grid rev setelah turn (dari apply terakhir). rev NAIK = masih membangun
+   * (fingerprint sama di turn awal build = NORMAL, bukan macet). */
+  rev: number;
 }
 
 export const initialLoopState = (): LoopState => ({
@@ -104,6 +109,7 @@ export const initialLoopState = (): LoopState => ({
   sameProgress: 0,
   pushBacksUsed: 0,
   action: null,
+  lastRev: -1,
 });
 
 /** Urutan root-cause (review #6): constraints → diff_whitelist → wall/door → lain. */
@@ -119,10 +125,14 @@ export function stepLoop(prev: LoopState, ev: LoopTurnEvent, cfg: OrchestratorCo
   // inconclusive = verdict sendiri (tri-state)
   if (ev.acceptance.checks.some((c) => c.result === "inconclusive")) return { ...st, action: "halt_inconclusive" };
 
-  // progress: fingerprint sama beruntun → macet
-  st.sameProgress = ev.fingerprint === st.lastFingerprint ? st.sameProgress + 1 : 1;
+  // progress: rev NAIK = masih membangun (jangan halangi); fingerprint sama +
+  // rev DIAM beruntun = macet (review data: run PASS punya fingerprint sama
+  // beruntun di turn awal build — detector tanpa rev membunuh run sehat)
+  const progressed = ev.rev > prev.lastRev;
+  st.lastRev = ev.rev;
+  st.sameProgress = !progressed && ev.fingerprint === st.lastFingerprint ? st.sameProgress + 1 : 1;
   st.lastFingerprint = ev.fingerprint;
-  if (st.sameProgress >= cfg.progressRepetition) return { ...st, action: "halt_loop" };
+  if (!progressed && st.sameProgress >= cfg.progressRepetition) return { ...st, action: "halt_loop" };
 
   // MODEL_STOP + acceptance gagal → push-back (model menyerah; data: ini paling
   // sering mengubah FAIL→PASS), habis → halt_loop
@@ -131,11 +141,11 @@ export function stepLoop(prev: LoopState, ev: LoopTurnEvent, cfg: OrchestratorCo
     return { ...st, action: "halt_loop" };
   }
 
-  // loop detection: error kind dominan sama beruntun
+  // loop detection: error kind dominan sama beruntun TANPA progress (rev diam)
   const dominant = ev.errorKinds[0] ?? null;
   st.lastDominant = dominant;
-  st.repeats = dominant !== null && dominant === prev.lastDominant ? prev.repeats + 1 : 1;
-  if (st.repeats >= cfg.loopRepetition) return { ...st, action: "halt_loop" };
+  st.repeats = !progressed && dominant !== null && dominant === prev.lastDominant ? prev.repeats + 1 : 1;
+  if (!progressed && st.repeats >= cfg.loopRepetition) return { ...st, action: "halt_loop" };
 
   if (st.turns >= cfg.maxTurns) return { ...st, action: "halt_turns" };
   return { ...st, action: "tool" };

@@ -75,6 +75,7 @@ export async function runAgentLoop(task: string, siteMessage: string, cfg: Parti
   let modelCheckRegion: unknown = null;
   let prevAcceptance: VerifyResult | null = null;
   let finalAcceptance: VerifyResult | null = null;
+  let appliedRev = 0; // rev grid terakhir dari hasil apply — progress detector
 
   const messages: any[] = [{ role: "system", content: deps.system }, { role: "user", content: `${task}\n\n${siteMessage}` }];
   transcript.push(`TASK: ${task}`);
@@ -109,7 +110,10 @@ export async function runAgentLoop(task: string, siteMessage: string, cfg: Parti
         }
         let result: unknown;
         if (fn === "plan") result = await deps.api("POST", "/plan", args);
-        else if (fn === "apply") result = await deps.api("POST", "/apply", args);
+        else if (fn === "apply") {
+          result = await deps.api("POST", "/apply", args);
+          if (result && typeof result === "object" && (result as any).ok && typeof (result as any).rev === "number") appliedRev = (result as any).rev;
+        }
         else if (fn === "verify") {
           result = await deps.api("POST", "/verify", args);
           if ((args as any).openings?.length) modelOpenings = (args as any).openings;
@@ -136,6 +140,7 @@ export async function runAgentLoop(task: string, siteMessage: string, cfg: Parti
       acceptanceOk: acceptance.ok,
       acceptance,
       fingerprint: fp,
+      rev: appliedRev,
     };
     state = stepLoop(state, ev, config);
     errorKinds.push(...turnKinds);
