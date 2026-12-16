@@ -118,3 +118,29 @@ infra 8 (stall 90s — diperbaiki timeout 600s → 0 infra di batch dinding).
 - Free tier: prompt 5.8K→4.0K, schema ringkas, max_tokens 4000 (2500 = terpotong),
   kompaksi history (hasil tool tua truncate 150 char), timeout 600s, retry 2x,
   INFRA DOWN stop 3x berturut. Pakai subdir per batch (LLM_OUT_SUB).
+
+# LANGKAH 8 — ORCHESTRATOR (parameter dari data, bukan tebakan)
+## Bangunan baru
+- src/executor/orchestrator.ts: stepLoop state machine MURNI — action:
+  halt_done / push_back / halt_loop / halt_turns / halt_inconclusive.
+  DEFAULT_ORCH_CONFIG: maxTurns 14, loopRepetition 3, progressRepetition 3,
+  pushBackLimit 2 (semua dari data 30 run: PASS 2-7 turn; MODEL_STOP menyerah →
+  push-back; macet = repetisi).
+  buildFeedback: SATU akar paling atas (urut constraints→diff_whitelist→wall/
+  door→lain) + detail; 'TIDAK ADA PERUBAHAN' bila identik turn sebelumnya.
+- src/http/agentloop.ts: driver I/O injectable (modelCall/api/acceptance
+  di-inject → tes tanpa jaringan); compactMessages DROP pasangan lama;
+  transkrip + errorKinds; push-back mengirim feedback + "LANJUTKAN".
+- scripts/agentloop-live.spec.ts: bukti end-to-end model nyata.
+
+## TEMUAN LIVE yang menyempurnakan loop detection
+- Run live pertama halt_loop di turn 3 — SALAH: data batch menunjukkan run PASS
+  punya fingerprint acceptance SAMA beruntun di turn awal (masih ngebangun:
+  lantai dulu, baru dinding). Detector fingerprint-only membunuh run sehat.
+- Fix: LoopTurnEvent.rev (grid rev dari apply terakhir). rev NAIK = progress →
+  jangan halangi; rev DIAM + fingerprint/kind sama 3x = macet sungguhan → halt.
+- Hasil rerun: halt_done PASS menara task 1 dalam 4 turn / 40K token
+  (tugas sama di batch v4 = MODEL_STOP gagal). Feedback root-cause bekerja:
+  constraints → wall_continuous → door_reachable diperbaiki berurutan.
+
+## Status tes: 198/198 hijau + tsc bersih (30 tes baru orchestrator/agentloop).
